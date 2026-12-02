@@ -43,21 +43,35 @@ let altHeld = false;    // Alt / Option held: the tooltip follows the pointer
 async function fetchBinary(url, label) {
   const resp = await fetch(url);
   if (!resp.ok) throw new Error(`${url}: HTTP ${resp.status}`);
+  // Content-Length is the number of bytes sent. A host that compresses the file (Content-Encoding,
+  // as GitHub Pages does) sends fewer bytes than arrive once decoded, and a host that streams
+  // sends no length at all. Only when the length can be trusted is the buffer made in advance;
+  // otherwise the pieces are kept and joined at the end.
   const total = +resp.headers.get("Content-Length");
-  const buf = new Uint8Array(total);
+  const sized = total > 0 && !resp.headers.get("Content-Encoding");
+  const buf = sized ? new Uint8Array(total) : null, chunks = [];
   const reader = resp.body.getReader();
   let got = 0, lastShow = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
-    buf.set(value, got); got += value.length;
+    if (buf) buf.set(value, got); else chunks.push(value);
+    got += value.length;
     if (got - lastShow > 8e6) {
       lastShow = got;
-      document.getElementById("loadMsg").textContent =
-        `Loading ${label}: ${(got / 1e6).toFixed(0)} of ${(total / 1e6).toFixed(0)} MB`;
+      document.getElementById("loadMsg").textContent = sized
+        ? `Loading ${label}: ${(got / 1e6).toFixed(0)} of ${(total / 1e6).toFixed(0)} MB`
+        : `Loading ${label}: ${(got / 1e6).toFixed(0)} MB`;
     }
   }
-  return buf.buffer;
+  if (buf) {
+    if (got !== total) throw new Error(`${url}: ${got} bytes arrived, ${total} expected`);
+    return buf.buffer;
+  }
+  const out = new Uint8Array(got);
+  let at = 0;
+  for (const c of chunks) { out.set(c, at); at += c.length; }
+  return out.buffer;
 }
 
 async function load() {
