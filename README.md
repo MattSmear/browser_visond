@@ -9,9 +9,10 @@ downloads the instrument file (148 MB), then plays.
 
 ## What is on the page
 
-From the top: a strip for jumping around the session; the breathing signal; the sniff
-inhalations (one mark per inhalation, at its time, in the row of its sniff rate, fastest on
-top); and the units (one row per unit, colored by track, track 1 at the bottom).
+From the top: the sniff signal (arbitrary units); the sniffs per second (one mark per
+inhalation, at its time, in the row of its sniff rate, fastest on top); and the units (one row
+per unit, with a colored strip for its track, track 1 at the bottom). Each unit's colors run
+from its own 5th percentile firing rate (lightest) to its 95th (darkest).
 
 - Zoom time with the mouse wheel; pan by dragging; click a spot to read it. **Help** lists the rest.
 - **Speed** sets how fast the picture scrolls and the notes play, compared with real time.

@@ -26,27 +26,46 @@ const VisondMode = {
     VISOND = json;
     THEME = THEMES.light;
     document.body.classList.add("visond");
+    TOP = 12;      // no overview strip above the plot (viewer.js)
   },
 
   // the view the page opens on, unless the address says otherwise
   defaults(state) {
     state.ymode = "visond";
-    // grayscale: white for no spikes, black for the highest rate. Ropa (white to gold) is still
-    // in the Map menu, but a single spike, which gets the top color, is hard to see in gold on white.
-    const cmap = meta.colormaps.grayscale ? "grayscale" : "ropa";    // a session exported before the grayscale map was added has none
+    // The color map: Matt's "peacock" (2026-12-02: "use attached colormap instead of grayscale"),
+    // white at the lowest value to black at the highest. A session exported before it was added
+    // has the earlier "grayscale", or "ropa".
+    const cmap = ["peacock", "grayscale", "ropa"].find((n) => meta.colormaps[n]);
     state.abs.cmap = cmap;
     state.norm.cmap = cmap;
+    // Each row scaled between its own 5th and 95th percentile of firing rate, 0 to 1 on a linear
+    // scale (Matt, 2026-12-02), when the session carries the percentiles.
+    if (meta.rows.rate_p05) {
+      state.pct = { vmin: 0, vmax: 1, cmap };
+      state.mode = "pct";
+    }
   },
 
   // after the original controls are set up
   apply() {
     document.title = VISOND.title;
     document.getElementById("title").textContent = VISOND.title;
+    if (state.pct) {
+      const sel = document.getElementById("mode"), o = document.createElement("option");
+      o.value = "pct"; o.textContent = "Per unit, 5th to 95th percentile";
+      sel.insertBefore(o, sel.firstChild);
+    }
     for (const o of [...document.querySelectorAll("#ymode option")]) if (o.value !== "visond") o.remove();
     const all = document.getElementById("allN");
     all.textContent = "All units"; all.title = "Show all units, keep time window (A)";
     document.getElementById("reset").title = "Whole session, all units (R)";
     document.getElementById("help").innerHTML = VisondMode.HELP;
+    // The menu bar wraps (see index.html): whenever its height changes, the plot area starts under it.
+    const bar = document.getElementById("bar");
+    new ResizeObserver(() => {
+      document.documentElement.style.setProperty("--barh", bar.offsetHeight + "px");
+      computeLayout(); requestRender();
+    }).observe(bar);
   },
 
   HELP: `
@@ -55,9 +74,8 @@ const VisondMode = {
   <b>Zoom units:</b> Shift + wheel, or wheel over the axis on the left.<br>
   <b>Pan:</b> drag. Arrow keys also pan; so does a sideways two-finger swipe.<br>
   <b>Box zoom:</b> Ctrl + drag, ⌘ + drag on a Mac, or right-drag.<br>
-  <b>Jump:</b> click or drag in the strip at the top.<br>
-  <b>Click a spot</b> to see the time, the unit's number, its track and its average firing rate
-  (Esc clears), or hold Option to have it follow the pointer.<br>
+  <b>Click a spot</b> to see the time, the unit's number, its track, its average firing rate and
+  its 5th and 95th percentile rates (Esc clears), or hold Option to have it follow the pointer.<br>
   <b>Keys:</b> R reset, A all units, W whole session, + / − zoom time, S or space play and stop.<br><br>
   <b>Play:</b> the picture scrolls under a line, and each spike crossing the line plays one note.
   <b>Speed</b>, next to Play, is how fast it goes compared with real time, and does not change
@@ -65,14 +83,20 @@ const VisondMode = {
   many notes the units are shared among, and a unit higher on the picture is never lower in pitch.
   Each track has its own instrument. Each inhalation plays one drum note, higher for faster
   sniffing. All spikes sound, whichever the picture shows.<br><br>
-  <b>Colors:</b> each cell is the mean firing rate of the units and the time it covers: in
-  grayscale, white is none and black is the highest rate. The color range changes the picture
-  only, and the <b>Map</b> menu has other colors. <b>Spikes</b> chooses all spikes, tonic or burst
+  <b>Colors:</b> <b>Color by</b> chooses how a cell is colored. <i>Per unit, 5th to 95th
+  percentile</i> (the opening choice) scales each unit's own firing rate, so that its 5th
+  percentile is 0 (the lightest color) and its 95th is 1 (the darkest), cut to 0 and 1; the
+  percentiles are taken over the whole session in 1 s bins, empty bins included. A cell that
+  covers several units shows the mean of their scaled rates. Cells wider than 1 s average the
+  rate, so they rarely reach 0 or 1; cells narrower than 1 s often pass the 95th percentile and
+  show 1. The other choices show the firing rate itself (the mean of the units and the time the
+  cell covers, on a log scale). The color range changes the picture only, and the <b>Map</b> menu
+  has other colors. <b>Spikes</b> chooses all spikes, tonic or burst
   spikes, burst onsets, or burst and tonic together; a burst is a run of at least K spikes of one
   unit with every interval at most M ms, after at least S ms without a spike.<br><br>
-  <b>Lanes</b> above the units, from the top. <b>Breathing</b> is the recorded signal as a line,
-  its lowest value at the bottom and its highest at the top; it makes no sound.
-  <b>Sniff inhalations</b> is the sniff track of the midimatrix: one mark for each inhalation, at
+  <b>Lanes</b> above the units, from the top. <b>Sniff signal (au)</b> is the recorded signal as a
+  line, its lowest value at the bottom and its highest at the top, in arbitrary units; it makes
+  no sound. <b>Sniffs per s</b> is the sniff track of the midimatrix: one mark for each inhalation, at
   its time, in the row of its sniff rate (24 rows, each a range of rates from 1.75 to 14 Hz, the
   fastest sniffing on top; the lowest and highest rows also take rates below and above that
   range). A mark means at least one inhalation in that row in that screen column; zoomed in, each

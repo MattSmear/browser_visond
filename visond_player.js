@@ -267,9 +267,7 @@ const VisondPlayer = (() => {
     ctx.beginPath(); ctx.moveTo(head.x, layout.traceH ? layout.traceY : py - 5); ctx.lineTo(head.x, py + ph + 5); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(head.x - 5, py - 9); ctx.lineTo(head.x + 5, py - 9); ctx.lineTo(head.x, py - 2);
     ctx.closePath(); ctx.fill();
-    const ox = px + (head.t - TS) / (TE - TS) * pw;
-    ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(ox, OV_Y - 2); ctx.lineTo(ox, OV_Y + OV_H + 2); ctx.stroke();
-    ctx.restore();
+    ctx.restore();       // (no mark on the overview strip: a ViSoND session has none)
   }
 
   const speedText = () => (SPEEDS.find(([v]) => Math.abs(v - cfg.speed) < 1e-3) || [0, `${cfg.speed} × real time`])[1];

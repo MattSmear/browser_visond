@@ -11,7 +11,8 @@
 "use strict";
 
 const DATA = "data/";
-const L = 150, RM = 118, TOP = 52, BOT = 50;  // stage margins (CSS px) around the raster
+let TOP = 52;                                 // (a ViSoND session, which has no overview strip, makes it smaller)
+const L = 150, RM = 118, BOT = 50;            // stage margins (CSS px) around the raster
 const OV_Y = 8, OV_H = 30;                      // overview strip (CSS px from stage top)
 const IS_MAC = /Mac/.test(navigator.platform || navigator.userAgent);
 
@@ -325,6 +326,7 @@ uniform highp usampler2D u_bounds;  // R32UI, (W+1) x 1: first tick of each colu
 uniform float u_fs, u_eps, u_h;
 uniform vec2 u_c1, u_c2;       // weights of (A, B) for the two outputs
 uniform int u_H, u_rlo, u_norm, u_depth;
+uniform sampler2D u_rowscale;  // RG32F, 1024 wide: each row's 5th percentile rate and 1 / (95th - 5th percentile)
 out vec4 o;
 vec2 cnt(int j, int r) {       // (output 1, output 2) counts of texel (j, r)
   vec2 ab = vec2(texelFetch(u_counts, ivec2(j, r), 0).r, texelFetch(u_counts2, ivec2(j, r), 0).r);
@@ -333,6 +335,14 @@ vec2 cnt(int j, int r) {       // (output 1, output 2) counts of texel (j, r)
 vec4 rowinfo(int i) { return texelFetch(u_rowinfo, ivec2(i % 1024, i / 1024), 0); }
 int orderAt(int p) { return int(texelFetch(u_order, ivec2(p % 1024, p / 1024), 0).r); }
 float weight(int row) { return (u_norm == 1) ? 1.0 / (rowinfo(row).z + u_eps) : 1.0; }
+// What one row adds to a cell, before the overlap weight. Normally its count times its weight. In
+// percentile mode (u_norm == 2, a ViSoND session) its firing rate over the column, scaled so that the
+// row's 5th percentile rate is 0 and its 95th is 1, and cut to 0..1; the cell then averages those.
+vec2 contrib(int row, vec2 c, float dtSec) {
+  if (u_norm != 2) return weight(row) * c;
+  vec2 ls = texelFetch(u_rowscale, ivec2(row % 1024, row / 1024), 0).rg;
+  return clamp((c / dtSec - ls.x) * ls.y, 0.0, 1.0);
+}
 void main() {
   int j = int(gl_FragCoord.x);
   int k = u_H - 1 - int(gl_FragCoord.y);          // k = 0 is the top cell row
@@ -352,7 +362,7 @@ void main() {
       float ov = (p == ib ? fb : 1.0) - (p == ia ? fa : 0.0);
       if (ov <= 0.0) continue;
       int row = orderAt(p);
-      num += ov * weight(row) * cnt(j, row - u_rlo);
+      num += ov * contrib(row, cnt(j, row - u_rlo), dtSec);
       den += ov;
     }
   } else {
@@ -361,7 +371,7 @@ void main() {
     vec2 numEq = vec2(0.0);
     for (int i = ia; i < iend; i++) {
       float lo = (rowinfo(i).w - w0) * 0.1;
-      vec2 wc = weight(i) * cnt(j, i - u_rlo);
+      vec2 wc = contrib(i, cnt(j, i - u_rlo), dtSec);
       numEq += wc;
       float ov = (min(b, lo + u_h) - max(a, lo)) / u_h;
       if (ov <= 0.0) continue;
@@ -373,7 +383,7 @@ void main() {
     // calling the cell empty.
     if (den <= 0.0) { num = numEq / float(iend - ia); den = 1.0; }
   }
-  vec2 v = den > 0.0 ? num / (den * dtSec) : vec2(-2.0);
+  vec2 v = den > 0.0 ? (u_norm == 2 ? num / den : num / (den * dtSec)) : vec2(-2.0);
   o = vec4(v.x, den, v.y, 1.0);
 }`;
 const FS_CMAP = `#version 300 es
@@ -384,8 +394,12 @@ uniform int u_overlay;         // 1: r through u_lut plus b through u_lut2, adde
 uniform vec4 u_under;          // fragment-coordinate box (x0, y0, x1, y1) with raw voltage underneath
 uniform float u_ualpha;        // opacity of the cells with spikes in that box; < 0: no such box
 uniform int u_light;           // 1: white background, so the two overlay ramps are multiplied
+uniform int u_linear;          // 1: the color range is linear (u_lmin, u_lmax are the values); 0: logarithmic (their logs)
 out vec4 o;
-float tOf(float v) { return v > 0.0 ? clamp((log(v) - u_lmin) / (u_lmax - u_lmin), 0.0, 1.0) : 0.0; }
+float tOf(float v) {
+  if (u_linear == 1) return clamp((v - u_lmin) / (u_lmax - u_lmin), 0.0, 1.0);
+  return v > 0.0 ? clamp((log(v) - u_lmin) / (u_lmax - u_lmin), 0.0, 1.0) : 0.0;
+}
 vec4 lut(sampler2D s, float t) { return texelFetch(s, ivec2(int(t * 255.0 + 0.5), 0), 0); }
 void main() {
   vec4 val = texelFetch(u_val, ivec2(gl_FragCoord.xy), 0);
@@ -456,6 +470,15 @@ function initGL() {
     info[4 * i + 2] = meta.rows.r0[i]; info[4 * i + 3] = LAY.depth.local10[i];
   }
   res.rowinfo = makeTex(1024, H, gl.RGBA32F, gl.RGBA, gl.FLOAT, info);
+  // percentile mode (a ViSoND session): each row's 5th percentile rate and 1 / (95th - 5th)
+  if (meta.rows.rate_p05) {
+    const sc = new Float32Array(1024 * H * 2);
+    for (let i = 0; i < N; i++) {
+      sc[2 * i] = meta.rows.rate_p05[i];
+      sc[2 * i + 1] = 1 / (meta.rows.rate_p95[i] - meta.rows.rate_p05[i]);
+    }
+    res.rowscale = makeTex(1024, H, gl.RG32F, gl.RG, gl.FLOAT, sc);
+  }
   for (const L of Object.values(LAY)) {        // position -> row, exact in float32 (N < 2^24)
     const o = new Float32Array(1024 * H); o.set(L.order);
     L.orderTex = makeTex(1024, H, gl.R32F, gl.RED, gl.FLOAT, o);
@@ -750,8 +773,13 @@ function countSpikes(v, W, method, rlo, rhi, set = SETS.all, target = res.counts
   return { i0, i1, rlo, R, path: useSearch ? "search" : "points" };
 }
 
-// v = {T0, dT (ticks), n0, n1 (Y of layout L)}, grid W x H, norm (bool), eps. Leaves values in
-// res.vals.
+// How a cell's value is made: 0 the rate in spikes/s; 1 rate / (session mean + eps), the original
+// "norm"; 2 percentile mode (a ViSoND session): each row's rate scaled between its 5th and 95th
+// percentile and cut to 0..1, then averaged over the rows in the cell. Accepts the old booleans.
+const modeCode = (m) => (m === "pct" || m === 2 ? 2 : m === true || m === "norm" || m === 1 ? 1 : 0);
+
+// v = {T0, dT (ticks), n0, n1 (Y of layout L)}, grid W x H, norm (mode, see modeCode), eps. Leaves
+// values in res.vals.
 function computeValues(v, W, H, norm, eps, method = COUNT_MODE, L = lay(), spikes = state.spikes) {
   const SM = SPIKE_MODES[spikes];
   if (SM.A !== "all" || SM.B) ensureBursts();
@@ -802,7 +830,10 @@ function computeValues(v, W, H, norm, eps, method = COUNT_MODE, L = lay(), spike
   gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, L.orderTex);
   gl.uniform1i(A.u.u_order, 4);
   gl.uniform1f(A.u.u_h, L.unit); gl.uniform1i(A.u.u_depth, L.frac ? 0 : 1);
-  gl.uniform1i(A.u.u_H, H); gl.uniform1i(A.u.u_rlo, rlo); gl.uniform1i(A.u.u_norm, norm ? 1 : 0);
+  gl.uniform1i(A.u.u_H, H); gl.uniform1i(A.u.u_rlo, rlo); gl.uniform1i(A.u.u_norm, modeCode(norm));
+  if (modeCode(norm) === 2 && !res.rowscale) throw new Error("this session has no per-unit percentiles (meta.json rows.rate_p05)");
+  gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, res.rowscale || res.rowinfo);
+  gl.uniform1i(A.u.u_rowscale, 6);
   gl.bindVertexArray(res.emptyVao);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   return { ...c, path: c2 && c2.path !== c.path ? `${c.path}+${c2.path}` : c.path,
@@ -824,7 +855,10 @@ function drawColormapped(W, H, s, under = null) {
   gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, res.lutTonic);
   gl.uniform1i(C.u.u_lut2, 2); gl.uniform1i(C.u.u_overlay, over ? 1 : 0);
   gl.uniform1i(C.u.u_light, VISOND ? 1 : 0);
-  gl.uniform1f(C.u.u_lmin, Math.log(s.vmin)); gl.uniform1f(C.u.u_lmax, Math.log(s.vmax));
+  const linear = state.mode === "pct";        // percentile mode runs 0 to 1 on a linear scale
+  gl.uniform1i(C.u.u_linear, linear ? 1 : 0);
+  gl.uniform1f(C.u.u_lmin, linear ? s.vmin : Math.log(s.vmin));
+  gl.uniform1f(C.u.u_lmax, linear ? s.vmax : Math.log(s.vmax));
   gl.bindVertexArray(res.emptyVao);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
@@ -885,15 +919,23 @@ function cellCPU(v, W, H, j, k, norm, eps, L = lay(), spikes = state.spikes) {
     if (fl) { if (fl[s] & 1) cnt.burst[q]++; if (fl[s] & 2) cnt.onset[q]++; }
   }
   const num = [0, 0], tot = { all: 0, burst: 0, onset: 0 };
+  const nt = Math.ceil(c1) - Math.ceil(c0), nm = modeCode(norm), dtS = nt / FS;
+  const clamp01 = (x) => Math.min(1, Math.max(0, x));
   for (let p = pa; p < pb; p++) {
-    const q = p - pa, w = norm ? 1 / (meta.rows.r0[L.order[p]] + eps) : 1;
+    const q = p - pa, row = L.order[p], w = nm === 1 ? 1 / (meta.rows.r0[row] + eps) : 1;
     const a = cnt[SM.A][q], b = SM.B ? cnt[SM.B][q] : 0;
-    num[0] += ovs[q] * w * (SM.c1[0] * a + SM.c1[1] * b);
-    num[1] += ovs[q] * w * (SM.c2[0] * a + SM.c2[1] * b);
+    const x1 = SM.c1[0] * a + SM.c1[1] * b, x2 = SM.c2[0] * a + SM.c2[1] * b;
+    if (nm === 2 && nt > 0) {       // the row's rate between its own 5th and 95th percentile, cut to 0..1
+      const lo5 = meta.rows.rate_p05[row], sc = 1 / (meta.rows.rate_p95[row] - lo5);
+      num[0] += ovs[q] * clamp01((x1 / dtS - lo5) * sc);
+      num[1] += ovs[q] * clamp01((x2 / dtS - lo5) * sc);
+    } else {
+      num[0] += ovs[q] * w * x1;
+      num[1] += ovs[q] * w * x2;
+    }
     if (ovs[q] > 0) for (const key in tot) tot[key] += cnt[key][q];
   }
-  const nt = Math.ceil(c1) - Math.ceil(c0);
-  const val = (x) => nt <= 0 ? -1 : den > 0 ? x / (den * nt / FS) : -2;
+  const val = (x) => nt <= 0 ? -1 : den > 0 ? (nm === 2 ? x / den : x / (den * nt / FS)) : -2;
   return { value: val(num[0]), value2: val(num[1]), neurons: den, spikes: tot.all,
            burstSpikes: fl ? tot.burst : null, onsets: fl ? tot.onset : null,
            a: sp.a, b: sp.b, seg: sp.seg, dtSec: nt / FS };
@@ -963,7 +1005,7 @@ function render() {
   clampView();     // the shortest allowed window depends on the current grid width
   const v = viewGrid(), s = state[state.mode];
   const t = performance.now();
-  const r = computeValues(v, layout.W, layout.H, state.mode === "norm", state.eps);
+  const r = computeValues(v, layout.W, layout.H, state.mode, state.eps);
   drawColormapped(layout.W, layout.H, s, RawUnderlay.draw());
   lastDraw = { ...r, ms: performance.now() - t };
   Sonify.afterRender();    // while playing: schedule the sound of the columns just drawn
@@ -1000,31 +1042,27 @@ function drawOverlay() {
   const { ink, ink2, ink3 } = THEME;
   ctx.font = "12px Arial"; ctx.fillStyle = ink2; ctx.strokeStyle = ink3; ctx.lineWidth = 1;
 
-  // overview strip: the whole session, current window marked. The original viewer draws the
-  // population rate in it; a ViSoND session draws nothing but the frame (Matt, 2026-12-01:
-  // "population rate is useless"), and the strip stays as the place to jump from.
-  const ox = (t) => px + (t - TS) / (TE - TS) * pw;
-  if (VISOND) {
-    ctx.strokeStyle = THEME.ink3; ctx.lineWidth = 1;
-    ctx.strokeRect(px + 0.5, OV_Y + 0.5, pw - 1, OV_H - 1);
-  } else {
+  // overview strip: the population rate over the whole session, the current window marked. A ViSoND
+  // session has no strip: no population rate (Matt, 2026-12-01: "population rate is useless"), and
+  // then no empty box either (2026-12-02: "Get rid of the empty whole session box").
+  if (!VISOND) {
+    const ox = (t) => px + (t - TS) / (TE - TS) * pw;
     const pop = meta.pop_rate_1s, pmax = Math.max(...pop.slice(2, -1));
     ctx.fillStyle = THEME.pop;
     ctx.beginPath(); ctx.moveTo(ox(TS), OV_Y + OV_H);
     for (let i = Math.ceil(TS); i < Math.floor(TE); i++)
       ctx.lineTo(ox(i + 0.5), OV_Y + OV_H - Math.min(1, pop[i] / pmax) * OV_H);
     ctx.lineTo(ox(TE), OV_Y + OV_H); ctx.closePath(); ctx.fill();
+    const wx0 = ox(state.t0), wx1 = Math.max(ox(state.t1), wx0 + 2);
+    ctx.fillStyle = "rgba(78,168,255,0.22)"; ctx.fillRect(wx0, OV_Y, wx1 - wx0, OV_H);
+    ctx.strokeStyle = "#4ea8ff"; ctx.strokeRect(wx0 + 0.5, OV_Y + 0.5, wx1 - wx0 - 1, OV_H - 1);
   }
-  const wx0 = ox(state.t0), wx1 = Math.max(ox(state.t1), wx0 + 2);
-  ctx.fillStyle = "rgba(78,168,255,0.22)"; ctx.fillRect(wx0, OV_Y, wx1 - wx0, OV_H);
-  ctx.strokeStyle = "#4ea8ff"; ctx.strokeRect(wx0 + 0.5, OV_Y + 0.5, wx1 - wx0 - 1, OV_H - 1);
   if (VISOND) {        // on white, the raster's pale cells need an edge
     ctx.strokeStyle = THEME.ink3; ctx.lineWidth = 1;
     ctx.strokeRect(px - 0.5, py - 0.5, pw + 1, ph + 1);
   }
   ctx.fillStyle = ink2; ctx.textAlign = "right"; ctx.textBaseline = "middle";
-  if (VISOND) ctx.fillText("Whole session", px - 8, OV_Y + OV_H / 2);
-  else {
+  if (!VISOND) {
     ctx.fillText("Population rate,", px - 8, OV_Y + 8);
     ctx.fillText("whole session", px - 8, OV_Y + 22);
   }
@@ -1130,22 +1168,31 @@ function drawOverlay() {
     ctx.fillStyle = THEME.tonic; ctx.fillText("T", cx + 3 * cw / 4, py - 2);
   }
   ctx.font = "11px Arial"; ctx.fillStyle = ink2; ctx.textAlign = "left"; ctx.textBaseline = "middle";
-  const l0 = Math.log10(s.vmin), l1 = Math.log10(s.vmax);
-  const mult = (l1 - l0) > 2.5 ? [1] : (l1 - l0) > 1.2 ? [1, 3] : [1, 2, 5];
-  for (let d = Math.floor(l0); d <= Math.ceil(l1); d++)
-    for (const m of mult) {
-      const val = m * Math.pow(10, d), lv = Math.log10(val);
-      if (lv < l0 - 1e-9 || lv > l1 + 1e-9) continue;
-      const yy = py + ph - (lv - l0) / (l1 - l0) * ph;
-      ctx.strokeStyle = ink2; ctx.beginPath(); ctx.moveTo(cx + cw, yy); ctx.lineTo(cx + cw + 4, yy); ctx.stroke();
-      ctx.fillText(fmtCbar(val), cx + cw + 7, yy);
-    }
-  ctx.save(); ctx.translate(cx + cw + 62, py + ph / 2); ctx.rotate(-Math.PI / 2);
+  const tick = (val, yy) => {
+    ctx.strokeStyle = ink2; ctx.beginPath(); ctx.moveTo(cx + cw, yy); ctx.lineTo(cx + cw + 4, yy); ctx.stroke();
+    ctx.fillText(fmtCbar(val), cx + cw + 7, yy);
+  };
+  if (state.mode === "pct") {       // a linear scale: three ticks, bottom, middle, top
+    for (const f of [0, 0.5, 1]) tick(s.vmin + f * (s.vmax - s.vmin), py + ph - f * ph);
+  } else {
+    const l0 = Math.log10(s.vmin), l1 = Math.log10(s.vmax);
+    const mult = (l1 - l0) > 2.5 ? [1] : (l1 - l0) > 1.2 ? [1, 3] : [1, 2, 5];
+    for (let d = Math.floor(l0); d <= Math.ceil(l1); d++)
+      for (const m of mult) {
+        const val = m * Math.pow(10, d), lv = Math.log10(val);
+        if (lv < l0 - 1e-9 || lv > l1 + 1e-9) continue;
+        tick(val, py + ph - (lv - l0) / (l1 - l0) * ph);
+      }
+  }
+  // The label. A ViSoND session reads it downward, its bottom toward the bar (Matt, 2026-12-02:
+  // "rotate the label 180 degrees so that its bottom faces the color bar"); the original reads upward.
+  ctx.save(); ctx.translate(cx + cw + 62, py + ph / 2); ctx.rotate(VISOND ? Math.PI / 2 : -Math.PI / 2);
   ctx.fillStyle = ink; ctx.textAlign = "center"; ctx.font = "12px Arial";
   const what = { all: "firing rate", tonic: "tonic firing rate", burst: "burst-spike rate",
                  onset: "burst rate", overlay: "burst (B) and tonic (T) rates" }[state.spikes];
   const unit = state.spikes === "onset" ? "bursts/s" : "spikes/s";
-  ctx.fillText(state.mode === "abs" ? `Mean ${what} (${unit})`
+  ctx.fillText(state.mode === "pct" ? "Spikes per s (normalized)"
+               : state.mode === "abs" ? `Mean ${what} (${unit})`
                : `${what[0].toUpperCase() + what.slice(1)} / (session mean + ${state.eps} spikes/s)`, 0, 0);
   ctx.restore();
   Sonify.drawHead(ctx);
@@ -1185,7 +1232,7 @@ function showHover(m) {
   const lx = m.x - px, ly = m.y - py;
   if (lx < 0 || ly < 0 || lx >= pw || ly >= ph) { el.style.display = "none"; return; }
   const j = Math.min(W - 1, Math.floor(lx / pw * W)), k = Math.min(H - 1, Math.floor(ly / ph * H));
-  const v = viewGrid(), norm = state.mode === "norm", L = lay();
+  const v = viewGrid(), norm = state.mode, L = lay();
   const c = cellCPU(v, W, H, j, k, norm, state.eps, L);
   const t = state.t0 + lx / pw * (state.t1 - state.t0);
   const y = state.n0 + ly / ph * (state.n1 - state.n0);
@@ -1211,7 +1258,8 @@ function showHover(m) {
     }
   }
   const unit = state.spikes === "onset" ? "bursts/s" : "spikes/s";
-  const fmtV = (x) => norm ? `${x.toPrecision(3)} (rate / (session mean + ε))` : `${x.toPrecision(4)} ${unit}`;
+  const fmtV = (x) => norm === "pct" ? `${x.toPrecision(2)} (0 = the unit's 5th percentile rate, 1 = its 95th)`
+    : norm === "norm" ? `${x.toPrecision(3)} (rate / (session mean + ε))` : `${x.toPrecision(4)} ${unit}`;
   const valTxt = c.value === -1 ? "no samples in this column" : c.value === -2 ? "no neurons in this cell"
     : state.spikes === "overlay" ? `burst ${fmtV(c.value)}, tonic ${fmtV(c.value2)}`
     : `${SPIKE_MODES[state.spikes].label.toLowerCase()}: ${fmtV(c.value)}`;
@@ -1219,7 +1267,8 @@ function showHover(m) {
     ` (${c.burstSpikes} in ${c.onsets} burst${c.onsets === 1 ? "" : "s"}, ${c.spikes - c.burstSpikes} tonic)`;
   if (VISOND && L.frac) {     // unit number, track and average firing rate
     const row = L.order[Math.min(N - 1, Math.floor(yc))];
-    neuronTxt = `${R.cluster[row]}, track ${R.probe[row] + 1}, average ${R.r0[row].toFixed(2)} spikes/s`;
+    neuronTxt = `${R.cluster[row]}, track ${R.probe[row] + 1}, average ${R.r0[row].toFixed(2)} spikes/s` +
+      (R.rate_p05 ? `, 5th to 95th percentile ${+R.rate_p05[row].toPrecision(3)} to ${+R.rate_p95[row].toPrecision(3)} spikes/s` : "");
   }
   el.innerHTML =
     `<span class="k">Time</span> ${t.toFixed(4)} s<br>` +
@@ -1302,7 +1351,7 @@ function setupInteraction() {
     if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
     const hb = e.button === 0 && hitAt(m);
     if (hb) { state.n0 = hb.n0; state.n1 = hb.n1; clampView(); requestRender(); e.preventDefault(); return; }
-    if (m.y >= OV_Y && m.y <= OV_Y + OV_H && m.x >= layout.x && m.x <= layout.x + layout.w) {
+    if (!VISOND && m.y >= OV_Y && m.y <= OV_Y + OV_H && m.x >= layout.x && m.x <= layout.x + layout.w) {
       drag = { kind: "overview" }; jumpOverview(m.x); return;
     }
     // over the behavioral traces: right-click hides one; drags change time only
@@ -1412,6 +1461,7 @@ function syncControls() {
   document.getElementById("eps").value = state.eps;
   document.getElementById("eps").disabled = state.mode !== "norm";
   document.getElementById("epsWrap").style.opacity = state.mode === "norm" ? 1 : 0.45;
+  document.getElementById("epsWrap").style.display = VISOND ? (state.mode === "norm" ? "" : "none") : "";   // only the "norm" scale has an epsilon
   document.getElementById("block").value = String(state.block);
   document.getElementById("ymode").value = state.ymode;
   document.getElementById("spikes").value = state.spikes;
@@ -1440,9 +1490,9 @@ function setupControls() {
   });
   on("block", "change", (e) => { state.block = +e.target.value; computeLayout(); requestRender(); });
   for (const id of ["vmin", "vmax"]) on(id, "change", (e) => {
-    const x = parseFloat(e.target.value), s = state[state.mode];
-    if (x > 0) s[id] = x;
-    if (s.vmin >= s.vmax) s.vmax = s.vmin * 10;
+    const x = parseFloat(e.target.value), s = state[state.mode], lin = state.mode === "pct";
+    if (lin ? x >= 0 : x > 0) s[id] = x;      // the linear (percentile) scale may start at 0
+    if (s.vmin >= s.vmax) s.vmax = lin ? s.vmin + 1 : s.vmin * 10;
     syncControls(); requestRender();
   });
   on("cmap", "change", (e) => { state[state.mode].cmap = e.target.value; syncControls(); requestRender(); });
@@ -1503,12 +1553,12 @@ function readHash() {
     const x = parseFloat(p.get(k)); if (Number.isFinite(x)) state[k] = x;
   }
   const e = parseFloat(p.get("eps")); if (Number.isFinite(e) && e >= 0) state.eps = e;
-  if (p.has("mode")) state.mode = p.get("mode") === "norm" ? "norm" : "abs";
+  if (p.has("mode")) state.mode = p.get("mode") === "norm" ? "norm" : p.get("mode") === "pct" && state.pct ? "pct" : "abs";
   if (p.has("block")) state.block = Math.max(1, parseInt(p.get("block")));
-  const s = state[state.mode];
+  const s = state[state.mode], lin = state.mode === "pct";
   const a = parseFloat(p.get("vmin")), b = parseFloat(p.get("vmax"));
-  if (a > 0) s.vmin = a;
-  if (b > s.vmin) s.vmax = b; else if (s.vmax <= s.vmin) s.vmax = s.vmin * 10;
+  if (lin ? a >= 0 : a > 0) s.vmin = a;
+  if (b > s.vmin) s.vmax = b; else if (s.vmax <= s.vmin) s.vmax = lin ? s.vmin + 1 : s.vmin * 10;
   if (p.has("cmap") && meta.colormaps[p.get("cmap")]) s.cmap = p.get("cmap");
   Sonify.fromHash(p);
   Traces.fromHash(p);
@@ -1606,6 +1656,86 @@ async function runTests() {
   return out;
 }
 
+// ---------------------------------------------------------------- self-test (?pcttest=1)
+// Percentile mode, in a session with per-row percentiles (a ViSoND one). (1) The percentiles in
+// meta.json against a recount from the spikes here, in 1 s bins. (2) The GPU's cells against
+// cellCPU's float64 cells, for several views and each way of counting. (3) One row cut into 1 s
+// columns, so that every cell is that row's own count in a second, against the scaling worked out
+// by hand from the spikes.
+function runPctTest() {
+  const checks = [];
+  const check = (name, pass, detail) => checks.push({ name, pass: !!pass, detail });
+  if (!res.rowscale) return { passed: 0, total: 0, error: "this session has no per-unit percentiles", checks };
+  const Lx = lay(), W = layout.W, H = layout.H, R = meta.rows;
+  let seed = 4242;
+  const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
+  const clamp01 = (x) => Math.min(1, Math.max(0, x));
+  const pctile = (sorted, q) => {            // numpy's default: linear between the two nearest
+    const pos = q / 100 * (sorted.length - 1), a = Math.floor(pos), b = Math.min(sorted.length - 1, a + 1);
+    return sorted[a] + (sorted[b] - sorted[a]) * (pos - a);
+  };
+
+  // 1. the percentiles, recounted
+  const nb = Math.floor(meta.rate_percentile_bins ? meta.rate_percentile_bins : TE);
+  const binS = meta.rate_percentile_bin_s, per = Math.round(binS * FS);
+  const counts = Array.from({ length: N }, () => new Float64Array(nb));
+  for (let s = 0; s < ticks.length; s++) { const b = Math.floor(ticks[s] / per); if (b < nb) counts[rows[s]][b] += 1 / binS; }
+  let worst = 0, bad = 0;
+  for (let r = 0; r < N; r++) {
+    const sorted = Float64Array.from(counts[r]).sort();
+    const d = Math.max(Math.abs(pctile(sorted, 5) - R.rate_p05[r]), Math.abs(pctile(sorted, 95) - R.rate_p95[r]));
+    worst = Math.max(worst, d); if (d > 2e-6) bad++;
+    if (!(R.rate_p95[r] > R.rate_p05[r])) bad++;
+  }
+  check(`percentiles: all ${N} rows' 5th and 95th percentile of rate in ${binS} s bins (${nb} bins) equal a recount from the spikes, and 95th > 5th`,
+        bad === 0, { worstDifference: worst, bad });
+
+  // 2. GPU against CPU
+  const m1 = TS + 0.3 * (TE - TS), m2 = TS + 0.6 * (TE - TS);       // windows placed by the session's length
+  const t0s = [[TS, TE], [m1, Math.min(TE, m1 + 30)], [m1, m1 + 0.05], [m2, m2 + 0.5]];
+  const spans = [[0, Lx.Y], [10, Math.min(Lx.Y, 40)]];
+  const methods = res.search ? ["points", "search"] : ["points"];
+  for (const mode of ["pct", "abs", "norm"]) for (const method of methods) {      // abs and norm are the original scalings
+    let n = 0, badCells = 0, maxRel = 0, extremes = 0;
+    for (const [a, b] of t0s) for (const [n0, n1] of spans) {
+      const v = { T0: a * FS, dT: (b - a) * FS / W, n0, n1 };
+      computeValues(v, W, H, mode, state.eps, method, Lx, "all");
+      const g = readValues(W, H, 0);
+      for (let q = 0; q < 150; q++) {
+        const j = Math.floor(rnd() * W), k = Math.floor(rnd() * H), c = cellCPU(v, W, H, j, k, mode, state.eps, Lx, "all");
+        const d = Math.abs(g[k * W + j] - c.value) / Math.max(1, Math.abs(c.value));     // relative, but absolute below 1
+        n++; maxRel = Math.max(maxRel, d); if (d > 1e-4) badCells++;
+        if (c.value === 0 || c.value === 1) extremes++;
+      }
+    }
+    check(`GPU against CPU, ${mode} scaling, counting by ${method}: ${n} cells over ${t0s.length * spans.length} views`,
+          badCells === 0, { maxDiff: maxRel, badCells, cellsAtZeroOrOne: mode === "pct" ? extremes : undefined });
+  }
+
+  // 3. a single row, 1 s columns, worked out from the spikes
+  {
+    const p = Math.min(20, Lx.Y - 1), row = Lx.order[p], lo5 = R.rate_p05[row], hi95 = R.rate_p95[row];
+    const a = Math.max(Math.ceil(TS), 100), b = a + W;                 // W columns of exactly 1 s
+    const v = { T0: a * FS, dT: FS, n0: p, n1: p + 1 };
+    computeValues(v, W, H, "pct", state.eps, "points", Lx, "all");
+    const g = readValues(W, H, 0);
+    let bad3 = 0, maxd = 0, inRange = 0, nonzero = 0;
+    for (let j = 0; j < W; j++) {
+      const c0 = Math.ceil((a + j) * FS), c1 = Math.ceil((a + j + 1) * FS);
+      let mine = 0;                                                     // this row's spikes in the second
+      for (let s = lowerBound(ticks, c0); s < lowerBound(ticks, c1); s++) if (rows[s] === row) mine++;
+      const want = clamp01((mine - lo5) / (hi95 - lo5));
+      if (want > 0) nonzero++;
+      if (want > 0 && want < 1) inRange++;
+      for (const k of [0, H >> 1, H - 1]) { const d = Math.abs(g[k * W + j] - want); maxd = Math.max(maxd, d); if (d > 2e-5) bad3++; }
+    }
+    check(`one row (position ${p}, 5th to 95th percentile ${lo5} to ${hi95} spikes/s) in ${W} columns of 1 s: every cell is (count - 5th) / (95th - 5th), cut to 0..1`,
+          bad3 === 0 && nonzero > 0, { maxDiff: maxd, bad: bad3, columnsAboveZero: nonzero, columnsBetween0And1: inRange });
+  }
+  const passed = checks.filter((c) => c.pass).length;
+  return { passed, total: checks.length, checks };
+}
+
 // ---------------------------------------------------------------- main
 (async function main() {
   try {
@@ -1653,6 +1783,13 @@ async function runTests() {
       console.log("trace self-test", r);
       document.getElementById("status").textContent = testNote = `Trace self-test: ${r.passed} of ${r.total} checks passed` +
         ` (${r.traces.length} traces loaded)` + (bad.length ? `; FAILED: ${bad.join("; ")}` : "") + "; details in console / window.__traceTest";
+    } else if (new URLSearchParams(location.search).has("pcttest")) {
+      const r = window.__pctTest = runPctTest();
+      const bad = r.checks.filter((c) => !c.pass).map((c) => c.name);
+      console.log("percentile-mode self-test", r);
+      document.getElementById("status").textContent = testNote = r.error ? "Percentile self-test: " + r.error :
+        `Percentile self-test: ${r.passed} of ${r.total} checks passed` + (bad.length ? `; FAILED: ${bad.join("; ")}` : "") +
+        "; details in console / window.__pctTest";
     } else if (new URLSearchParams(location.search).has("sonifytest")) {
       document.getElementById("status").textContent = "Running the sonify self-test";
       const r = await Sonify.test();

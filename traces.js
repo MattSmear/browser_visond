@@ -109,13 +109,15 @@ const Traces = (() => {
     return { name: d.name, label: d.label || d.name, unit: d.unit || "", t0: d.t0, dt: d.dt, n: d.n,
              ylim, v, levels: buildPyramid(v), hidden: d.show === false, rect: null, info: d,
              // a ViSoND session: a plain line on white (the self-test's own traces keep the original look)
-             style: VISOND ? VisondMode.TRACE_STYLE : null, shade: !VISOND };
+             style: VISOND ? VisondMode.TRACE_STYLE : null, shade: !VISOND,
+             // a ViSoND session draws no numbers on a trace's axis (Matt, 2026-12-02)
+             axis: !VISOND };
   }
 
   // The sniff inhalations of a ViSoND session as a lane of marks (see the top of this file).
   // sn is VISOND.sniff: times_s and bins of the sniff notes, n_bins, bin_edges_hz, note_ms.
   function makeEvents(sn, style) {
-    return { name: "sniff_inhalations", label: "Sniff inhalations", unit: "Hz", events: true,
+    return { name: "sniff_inhalations", label: "Sniffs per s", unit: "Hz", events: true,
              t: sn.times_s, bins: sn.bins, n: sn.times_s.length, nBins: sn.n_bins,
              edges: sn.bin_edges_hz || null, dur: sn.note_ms / 1000, ylim: [0, 1],
              hidden: false, rect: null, info: {}, style };
@@ -419,10 +421,8 @@ const Traces = (() => {
       if (tr.events) {                       // the sniff inhalations: marks, the rate range, a readout
         drawEvents(g, tr, R, vw);
         g.textAlign = "right"; g.textBaseline = "middle";
-        const two = R.h >= 30;
         g.font = "12px Arial"; g.fillStyle = ink;
-        g.fillText(tr.label, px - 40, R.y + R.h / 2 - (two ? 7 : 0));
-        if (two) { g.font = "11px Arial"; g.fillStyle = ink2; g.fillText("(sniff rate, Hz)", px - 40, R.y + R.h / 2 + 8); }
+        g.fillText(tr.label, px - 40, R.y + R.h / 2);
         if (tr.edges && R.h >= 24) {         // the rates at the bottom and top of the lane
           g.font = "10px Arial"; g.fillStyle = ink3; g.strokeStyle = ink3; g.lineWidth = 1;
           for (const [v, y, base] of [[tr.edges[tr.nBins], R.y, "top"], [tr.edges[0], R.y + R.h, "bottom"]]) {
@@ -451,8 +451,10 @@ const Traces = (() => {
         g.beginPath(); g.moveTo(px - 4, y); g.lineTo(px, y); g.stroke();
         g.textBaseline = base; g.fillText(fmtVal(v), px - 7, y);
       };
-      if (R.h >= 24) { tick(hi, "top"); tick(lo, "bottom"); }
-      if (lo < 0 && hi > 0 && yOf(0) - R.y >= 14 && R.y + R.h - yOf(0) >= 14) tick(0, "middle");
+      if (tr.axis !== false) {
+        if (R.h >= 24) { tick(hi, "top"); tick(lo, "bottom"); }
+        if (lo < 0 && hi > 0 && yOf(0) - R.y >= 14 && R.y + R.h - yOf(0) >= 14) tick(0, "middle");
+      }
       if (hx !== null) {
         const q = valueAt(tr, P, hx, R, vw);
         if (P.aggregated) lineX = q.x;                       // the middle of the column that is read

@@ -53,6 +53,14 @@
   body.visond #hover { background: rgba(255,255,255,0.95); }
   body.visond #box { background: rgba(0,0,0,0.06); }
   body.visond #help { max-height: calc(100% - 90px); overflow-y: auto; }
+  /* The menu bar is one row in the original viewer and scrolls sideways when the window is too
+     narrow. Here it wraps onto more rows instead, and the plot and the panels start under it
+     (--barh is the bar's height, set in visond_mode.js). */
+  body.visond #bar { height: auto; min-height: 44px; flex-wrap: wrap; row-gap: 6px; padding: 6px 12px;
+    overflow: visible; }
+  body.visond #bar .sep { display: none; }
+  body.visond #stage { top: var(--barh, 44px); }
+  body.visond #help, body.visond #vsound { top: calc(var(--barh, 44px) + 8px); }
   #vsound { position: absolute; right: 12px; top: 52px; width: 360px; max-height: calc(100% - 90px);
     overflow-y: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
     padding: 10px 14px; display: none; z-index: 4; color: var(--ink2); box-shadow: 0 4px 18px rgba(0,0,0,0.15); }
