@@ -1,0 +1,23 @@
+{
+ "format": "rasterViewer-traces-1",
+ "note": "browser_visond, session 4131/3",
+ "traces": [
+  {
+   "name": "sniff",
+   "label": "Breathing",
+   "unit": "",
+   "file": "trace_sniff.f32",
+   "n": 3957056,
+   "t0": 0.0,
+   "dt": 0.001,
+   "ylim": [
+    -32786.302564751124,
+    18746.19003582035
+   ],
+   "show": true,
+   "n_valid": 3957056,
+   "sum": -4032087258.7532763,
+   "description": ""
+  }
+ ]
+}
