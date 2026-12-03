@@ -24,9 +24,11 @@ const VisondPlayer = (() => {
                   [0.5, "1/2 of real time"], [1, "real time"], [2, "2 × real time"]];
   const noteName = (m) => ROOTS[m % 12] + (Math.floor(m / 12) - 1);
 
-  const DEF = { speed: 1 / 3, vol: 0.7, scale: "Pentatonic Major", root: "C", notes: 15, low: 48,
-                len: 10, ring: 64, retrig: true, cap: 350, reverb: false, sniffOn: true,
-                sniffProg: 118, sniffLow: 36 };
+  // The opening settings. Matt, 2026-12-03: speed 1/5; sniffs on the Melodic Tom (program 117); ring 127
+  // (the most a MIDI controller can say; he asked for 128); "a new note cuts the same note" off.
+  const DEF = { speed: 0.2, vol: 0.7, scale: "Pentatonic Major", root: "C", notes: 15, low: 48,
+                len: 10, ring: 127, retrig: false, cap: 350, reverb: false, sniffOn: true,
+                sniffProg: 117, sniffLow: 36 };
   const cfg = { ...DEF, on: [], prog: [] };
 
   let S = null;              // { ctx, synth, master }
@@ -330,6 +332,7 @@ const VisondPlayer = (() => {
       gear.blur();
       panel.style.display = panel.style.display === "block" ? "none" : "block";
     });
+    panel.style.display = "block";       // open when the page opens (Matt, 2026-12-03); the button closes and opens it
 
     const row = (label, ...els) => {
       const r = document.createElement("div"); r.className = "vrow";
