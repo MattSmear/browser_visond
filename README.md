@@ -33,6 +33,7 @@ notes. The raw breathing signal is drawn and makes no sound.
   with its author's blessing), changed to draw and play ViSoND data (`visond_mode.js`,
   `visond_player.js`, edits to `viewer.js` and `traces.js`). That repository has no license file.
 - `data/`: the session, in the viewer's file format (spike times, one row per unit, the breathing signal).
+- `video/`: the video of the recording, one view, shown above the lanes; its time is the recording's time.
 - `soundfont/`: **FluidR3_GM** by Frank Wen, MIT license (`soundfont/FluidR3_GM-copyright.txt`).
   The file is stored in 4 parts because GitHub refuses files over 100 MB. The page joins
   them and checks the length and the SHA-256 (`74594e8f4250680adf590507a306655a299935343583256f3b722c48a1bc1cb0`) before using it.

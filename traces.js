@@ -315,12 +315,14 @@ const Traces = (() => {
     : String(+x.toPrecision(3))).replace(/-/g, "−");
 
   // Height taken from the plot area (CSS px): {gap, h}, both 0 when no trace is shown.
-  function panel(plotH) {
+  // plotH: the plot area's height, which the share is of; avail: what is left of it when a video
+  // takes the top (the same as plotH when there is none).
+  function panel(plotH, avail = plotH) {
     const n = visible().length;
     if (!n) return { gap: 0, h: 0 };
     const hMin = n * MIN_LANE + (n - 1) * LANE_GAP;          // every lane keeps some height
     const h = Math.round(Math.min(FRAC_MAX, Math.max(FRAC_MIN, frac)) * plotH);
-    return { gap: GAP, h: Math.max(hMin, Math.min(h, plotH - GAP - 50)) };
+    return { gap: GAP, h: Math.max(hMin, Math.min(h, avail - GAP - 50)) };
   }
 
   function setup() {
@@ -356,7 +358,7 @@ const Traces = (() => {
       const y = e.clientY - r.top + GAP / 2;                  // where the panel's top edge should be
       // below the raster: the panel runs from y to the bottom of the plot; above it (a ViSoND
       // session): from the top of the plot to y - GAP
-      const share = VISOND ? (y - GAP - TOP) / plotH : (TOP + plotH - y) / plotH;
+      const share = VISOND ? (y - GAP - layout.traceY) / plotH : (TOP + plotH - y) / plotH;
       frac = Math.min(FRAC_MAX, Math.max(FRAC_MIN, share));
       relayout();
     });
@@ -634,7 +636,7 @@ const Traces = (() => {
             { traceH: layout.traceH, n: L.length });
       if (VISOND) {            // a ViSoND session: lanes at the top of the plot, the raster under them, the axis last
         check("panel: sits above the raster, under the overview strip, and the time axis is under the raster",
-              Math.abs(layout.traceY - Math.round(TOP * layout.dpr) / layout.dpr) < 1e-6 &&
+              Math.abs(layout.traceY - Math.round((layout.videoY + layout.videoH + layout.videoGap) * layout.dpr) / layout.dpr) < 1e-6 &&
               layout.y >= layout.traceY + layout.traceH + GAP - 1e-6 && Math.abs(layout.axisY - (layout.y + layout.h)) < 1e-6,
               { traceY: layout.traceY, traceH: layout.traceH, rasterTop: layout.y, axisY: layout.axisY });
       } else {

@@ -80,6 +80,7 @@ async function load() {
   const vis = await fetch(DATA + "player.json");
   if (vis.ok) { VisondMode.enter(await vis.json()); RawUnderlay.disable(); Sonify = VisondPlayer; }
   const raw = VISOND ? null : RawUnderlay.load();   // optional: raw voltage (raw_underlay.js), found meanwhile
+  VideoPanel.load();                     // optional: a video of the recording, ViSoND sessions only (video_panel.js)
   const beh = Traces.load();             // optional: behavioral traces (traces.js)
   meta = await (await fetch(DATA + "meta.json")).json();
   N = meta.n_rows; FS = meta.fs; TS = meta.t_start;
@@ -947,18 +948,22 @@ function computeLayout() {
   const dpr = window.devicePixelRatio || 1;
   const sw = stage.clientWidth, sh = stage.clientHeight;
   const pw = Math.max(50, sw - L - RM), phAll = Math.max(50, sh - TOP - BOT);
-  const tp = Traces.panel(phAll);          // height for the behavioral traces under the raster
-  const ph = phAll - tp.gap - tp.h;
+  const vp = VideoPanel.panel(phAll, sw);   // height for the video above the lanes (a ViSoND session; 0 without one)
+  const tp = Traces.panel(phAll, phAll - vp.gap - vp.h);   // height for the behavioral traces under the raster
+  const ph = phAll - vp.gap - vp.h - tp.gap - tp.h;
   const b = state.block;
   const W = Math.max(4, Math.floor(pw * dpr / b)), H = Math.max(4, Math.floor(ph * dpr / b));
   const x0 = Math.round(L * dpr) / dpr, y0 = Math.round(TOP * dpr) / dpr;  // whole device px
-  // A ViSoND session stacks, from the top: the lanes (breathing, sniff inhalations), then the
-  // units. The original viewer puts its traces under the raster.
-  const ry = VISOND ? Math.round((TOP + tp.h + tp.gap) * dpr) / dpr : y0;
+  // A ViSoND session stacks, from the top: the video (if it has one), the lanes (sniff signal,
+  // sniffs per second), then the units. The original viewer puts its traces under the raster.
+  const lanesTop = Math.round((TOP + vp.h + vp.gap) * dpr) / dpr;
+  const ry = VISOND ? Math.round((TOP + vp.h + vp.gap + tp.h + tp.gap) * dpr) / dpr : y0;
   layout = { dpr, sw, sh, W, H, x: x0, y: ry, w: W * b / dpr, h: H * b / dpr };
   // the trace panel (traceH is 0 without one) and the time axis below everything
-  if (VISOND) { layout.traceY = y0; layout.traceH = tp.h; layout.axisY = layout.y + layout.h; }
-  else { layout.traceY = layout.y + layout.h + tp.gap; layout.traceH = tp.h; layout.axisY = layout.traceY + tp.h; }
+  if (VISOND) {
+    layout.videoY = y0; layout.videoH = vp.h; layout.videoGap = vp.gap;
+    layout.traceY = lanesTop; layout.traceH = tp.h; layout.axisY = layout.y + layout.h;
+  } else { layout.traceY = layout.y + layout.h + tp.gap; layout.traceH = tp.h; layout.axisY = layout.traceY + tp.h; }
   cvs.width = W; cvs.height = H;
   Object.assign(cvs.style, { left: layout.x + "px", top: layout.y + "px",
                              width: layout.w + "px", height: layout.h + "px" });
@@ -967,6 +972,7 @@ function computeLayout() {
   ov.style.width = sw + "px"; ov.style.height = sh + "px";
   ctx = ov.getContext("2d");
   Traces.place();
+  VideoPanel.place();
 }
 
 // The grid of the view. j0 (optional, an integer): the columns are those of the grid starting at
@@ -1012,6 +1018,7 @@ function render() {
   if (pinned && pinned.key !== viewKey()) pinned = null;   // a pin lasts until the view changes
   drawOverlay();
   Traces.draw();
+  VideoPanel.sync(0.5 * (state.t0 + state.t1));
   updateStatus();
   showHover(altHeld && lastMouse ? lastMouse : pinned);
   scheduleHash();
@@ -1323,7 +1330,7 @@ function setupInteraction() {
     if (IS_MAC && e.ctrlKey) d *= 6;
     const f = Math.exp(d * 0.0015);
     const inLeft = m.x < layout.x, inPlotX = m.x >= layout.x && m.x <= layout.x + layout.w;
-    if (!Traces.hit(m) && (inLeft || (e.shiftKey && inPlotX)))   // over the traces: always time
+    if (!Traces.hit(m) && !VideoPanel.hit(m) && (inLeft || (e.shiftKey && inPlotX)))   // over the traces or the video: always time
       zoomNeurons(f, Math.min(Math.max(nAt(m.y), state.n0), state.n1));
     else zoomTime(f, Math.min(Math.max(tAt(m.x), state.t0), state.t1));
   }, { passive: false });
@@ -1355,7 +1362,7 @@ function setupInteraction() {
       drag = { kind: "overview" }; jumpOverview(m.x); return;
     }
     // over the behavioral traces: right-click hides one; drags change time only
-    const inTr = Traces.hit(m);
+    const inTr = Traces.hit(m) || VideoPanel.hit(m);
     if (inTr && e.button === 2) { Traces.hideAt(m); e.preventDefault(); return; }
     // Ctrl + drag, Cmd + drag (macOS) or right-drag
     const boxMode = e.ctrlKey || (IS_MAC && e.metaKey) || e.button === 2;
@@ -1367,6 +1374,9 @@ function setupInteraction() {
   window.addEventListener("mousemove", (e) => {
     const m = toLocal(e);
     lastMouse = m; altHeld = e.altKey;
+    // the video shows the time under the pointer while it is over the lanes or the units
+    VideoPanel.hover(!drag && m.x >= layout.x && m.x <= layout.x + layout.w && m.y >= layout.traceY && m.y <= layout.axisY
+                     ? tAt(m.x) : null);
     stage.style.cursor = !drag && hitAt(m) ? "pointer" : "";
     if (drag) drag.maxd = Math.max(drag.maxd || 0, Math.hypot(m.x - drag.x, m.y - drag.y));
     if (drag && drag.kind === "pan" && Sonify.playing && drag.maxd < 4) {
@@ -1414,7 +1424,7 @@ function setupInteraction() {
     }
     drag = null;
   });
-  stage.addEventListener("mouseleave", () => { lastMouse = null; showHover(pinned); });
+  stage.addEventListener("mouseleave", () => { lastMouse = null; VideoPanel.hover(null); showHover(pinned); });
   // Alt (Option on a Mac) held: the tooltip follows the pointer
   const setAlt = (on) => { altHeld = on; showHover(on && lastMouse ? lastMouse : pinned); };
   window.addEventListener("keydown", (e) => { if (e.key === "Alt") { e.preventDefault(); setAlt(true); } });
@@ -1537,6 +1547,7 @@ function scheduleHash() {
     RawUnderlay.toHash(p);
     Sonify.toHash(p);
     Traces.toHash(p);
+    VideoPanel.toHash(p);
     history.replaceState(null, "", location.pathname + location.search + "#" + p);
   }, 300);
 }
@@ -1562,6 +1573,7 @@ function readHash() {
   if (p.has("cmap") && meta.colormaps[p.get("cmap")]) s.cmap = p.get("cmap");
   Sonify.fromHash(p);
   Traces.fromHash(p);
+  VideoPanel.fromHash(p);
 }
 
 // ---------------------------------------------------------------- self-test (?test=1)
@@ -1749,6 +1761,7 @@ function runPctTest() {
     setupControls();
     Sonify.setup();
     Traces.setup();
+    VideoPanel.setup();
     if (VISOND) VisondMode.apply();
     syncControls();
     computeLayout();
@@ -1783,6 +1796,14 @@ function runPctTest() {
       console.log("trace self-test", r);
       document.getElementById("status").textContent = testNote = `Trace self-test: ${r.passed} of ${r.total} checks passed` +
         ` (${r.traces.length} traces loaded)` + (bad.length ? `; FAILED: ${bad.join("; ")}` : "") + "; details in console / window.__traceTest";
+    } else if (new URLSearchParams(location.search).has("videotest")) {
+      document.getElementById("status").textContent = "Running the video self-test";
+      const r = window.__videoTest = await VideoPanel.test();
+      const bad = r.checks.filter((c) => !c.pass).map((c) => c.name);
+      console.log("video self-test", r);
+      document.getElementById("status").textContent = testNote = r.error ? "Video self-test: " + r.error :
+        `Video self-test: ${r.passed} of ${r.total} checks passed` + (bad.length ? `; FAILED: ${bad.join("; ")}` : "") +
+        "; details in console / window.__videoTest";
     } else if (new URLSearchParams(location.search).has("pcttest")) {
       const r = window.__pctTest = runPctTest();
       const bad = r.checks.filter((c) => !c.pass).map((c) => c.name);

@@ -203,6 +203,7 @@ const VisondPlayer = (() => {
     const cellCss = state.block / layout.dpr;
     shiftCss = Math.floor(p.frac * state.block) / layout.dpr;
     head = { x: layout.x + (p.col - p.frac) * cellCss, t: tNow };
+    VideoPanel.follow(tNow, cfg.speed);        // the video (if the session has one) plays on the playhead
     shiftCanvases();
     if (p.k !== A.k || A.fresh) {
       A.k = p.k; A.fresh = false;
@@ -252,6 +253,7 @@ const VisondPlayer = (() => {
     flushTimer = setTimeout(() => { if (!playing) S.synth.stopAll(true); }, (LOOK_S + 0.1) * 1000);
     suspendTimer = setTimeout(() => { if (!playing) S.ctx.suspend(); }, 700);
     shiftCss = 0; head = null; A = null;
+    VideoPanel.unfollow();
     shiftCanvases(); syncUI(); showNow(); requestRender();
   }
   const toggle = () => (playing ? stop() : start());
@@ -546,5 +548,8 @@ const VisondPlayer = (() => {
   return { setup, toggle, start, stop, afterRender, grid, drawHead, status, toHash, fromHash, test, sniffNote,
            get playing() { return playing; }, get shiftCss() { return shiftCss; },
            get headX() { return playing && head ? head.x : null; },
+           get headT() { return playing && head ? head.t : null; },      // the playhead's recording time, as last computed
+           // the playhead's recording time right now, from the audio clock (not the last frame's); for tests
+           get nowT() { return playing && A && S ? dataTime(A, S.ctx.currentTime - Math.max(0, lat)) : null; },
            get debug() { return { cfg, A, next, nextSniff, S, map }; } };
 })();

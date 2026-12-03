@@ -61,6 +61,11 @@
   body.visond #bar .sep { display: none; }
   body.visond #stage { top: var(--barh, 44px); }
   body.visond #help, body.visond #vsound { top: calc(var(--barh, 44px) + 8px); }
+  /* the video above the lanes (video_panel.js): the panel is the window's width, the video keeps its
+     shape inside it and the rest is the page's white */
+  #vid { position: absolute; left: 0; top: 0; object-fit: contain; background: #ffffff; display: none;
+    pointer-events: none; }
+  #vidnote { position: absolute; display: none; text-align: center; color: var(--ink2); pointer-events: none; }
   #vsound { position: absolute; right: 12px; top: 52px; width: 360px; max-height: calc(100% - 90px);
     overflow-y: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
     padding: 10px 14px; display: none; z-index: 4; color: var(--ink2); box-shadow: 0 4px 18px rgba(0,0,0,0.15); }
@@ -206,6 +211,7 @@
 <script src="sonify.js"></script>
 <script src="visond_player.js"></script>
 <script src="traces.js"></script>
+<script src="video_panel.js"></script>
 <script src="viewer.js"></script>
 </body>
 </html>

@@ -83,6 +83,10 @@ const VisondMode = {
   many notes the units are shared among, and a unit higher on the picture is never lower in pitch.
   Each track has its own instrument. Each inhalation plays one drum note, higher for faster
   sniffing. All spikes sound, whichever the picture shows.<br><br>
+  <b>Video</b> (when the session has one): above the lanes, across the window, at its own shape. It
+  shows the frame at the time under the pointer when the pointer is over the lanes or the units,
+  otherwise at the middle of the view; while playing it follows the playhead at the Speed you chose.
+  Drag the bar under it to change its height (double-click: back).<br><br>
   <b>Colors:</b> <b>Color by</b> chooses how a cell is colored. <i>Per unit, 5th to 95th
   percentile</i> (the opening choice) scales each unit's own firing rate, so that its 5th
   percentile is 0 (the lightest color) and its 95th is 1 (the darkest), cut to 0 and 1; the
