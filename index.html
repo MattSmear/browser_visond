@@ -77,6 +77,17 @@
     border: 1px solid var(--line); border-radius: 4px; padding: 2px 4px; font: inherit; }
   #vsound input[type=range] { flex: 1; }
   #vnow { margin-top: 4px; font-size: 12px; }
+  /* a narrow window (a phone held upright; Matt, 2026-12-06): the view options sit behind a View button,
+     the title is left out, and the panels use the window's width. viewer.js (compactView) makes the plot's
+     margins smaller at the same width (COMPACT_PX). */
+  #vviewbtn { display: none; }
+  @media (max-width: 639px) {
+    body.visond #bar { column-gap: 8px; padding: 5px 8px; }
+    body.visond #title { display: none; }
+    body.visond #vviewbtn { display: inline-block; }
+    body.visond:not(.vopen) #bar .vmore { display: none !important; }
+    body.visond #vsound, body.visond #help { left: 8px; right: 8px; width: auto; max-width: none; }
+  }
 </style>
 <!-- the instrument player in vendor/ (used only by visond_player.js) names its parts like this -->
 <script type="importmap">
@@ -212,6 +223,7 @@
 <script src="visond_player.js"></script>
 <script src="traces.js"></script>
 <script src="video_panel.js"></script>
+<script src="visond_clip.js"></script>
 <script src="viewer.js"></script>
 </body>
 </html>

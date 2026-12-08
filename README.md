@@ -38,6 +38,7 @@ notes. The raw breathing signal is drawn and makes no sound.
   The file is stored in 4 parts because GitHub refuses files over 100 MB. The page joins
   them and checks the length and the SHA-256 (`74594e8f4250680adf590507a306655a299935343583256f3b722c48a1bc1cb0`) before using it.
 - `vendor/`: the player, copied unchanged from npm: spessasynth_lib and spessasynth_core
-  (Apache-2.0), stb-vorbis (Apache-2.0), fflate (MIT). Versions and checksums: `vendor/SOURCES.txt`.
+  (Apache-2.0), stb-vorbis (Apache-2.0), fflate (MIT). Save clip writes video with mediabunny (MPL-2.0), unchanged too.
+  Versions and checksums: `vendor/SOURCES.txt`.
 
 No license has been chosen yet for the changes made in this repository.

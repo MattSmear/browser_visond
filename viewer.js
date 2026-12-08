@@ -13,6 +13,14 @@
 const DATA = "data/";
 let TOP = 52;                                 // (a ViSoND session, which has no overview strip, makes it smaller)
 const L = 150, RM = 118, BOT = 50;            // stage margins (CSS px) around the raster
+// A ViSoND page in a narrow window (a phone held upright; Matt, 2026-12-06: "the text takes too much space")
+// has smaller margins, the axis titles and track names left out, the lanes' names inside the lanes, the
+// colour bar narrow with no title, and a menu of fewer controls (visond_mode.js, index.html).
+const COMPACT_PX = 640, L_COMPACT = 52, RM_COMPACT = 44;
+function compactView() { return typeof VISOND !== "undefined" && !!VISOND && window.innerWidth < COMPACT_PX; }
+// A ViSoND session of piano-roll lanes only (player.json "raster": false): the units are not drawn, and the
+// lanes take the height under the video (traces.js).
+function noUnits() { return typeof VISOND !== "undefined" && !!VISOND && VISOND.raster === false; }
 const OV_Y = 8, OV_H = 30;                      // overview strip (CSS px from stage top)
 const IS_MAC = /Mac/.test(navigator.platform || navigator.userAgent);
 
@@ -947,24 +955,26 @@ function computeLayout() {
   const stage = document.getElementById("stage");
   const dpr = window.devicePixelRatio || 1;
   const sw = stage.clientWidth, sh = stage.clientHeight;
-  const pw = Math.max(50, sw - L - RM), phAll = Math.max(50, sh - TOP - BOT);
+  const cp = compactView(), mL = cp ? L_COMPACT : L, mR = cp ? RM_COMPACT : RM;
+  const pw = Math.max(50, sw - mL - mR), phAll = Math.max(50, sh - TOP - BOT);
   const vp = VideoPanel.panel(phAll, sw);   // height for the video above the lanes (a ViSoND session; 0 without one)
   const tp = Traces.panel(phAll, phAll - vp.gap - vp.h);   // height for the behavioral traces under the raster
-  const ph = phAll - vp.gap - vp.h - tp.gap - tp.h;
+  const ph = noUnits() ? 0 : phAll - vp.gap - vp.h - tp.gap - tp.h;
   const b = state.block;
   const W = Math.max(4, Math.floor(pw * dpr / b)), H = Math.max(4, Math.floor(ph * dpr / b));
-  const x0 = Math.round(L * dpr) / dpr, y0 = Math.round(TOP * dpr) / dpr;  // whole device px
+  const x0 = Math.round(mL * dpr) / dpr, y0 = Math.round(TOP * dpr) / dpr;  // whole device px
   // A ViSoND session stacks, from the top: the video (if it has one), the lanes (sniff signal,
   // sniffs per second), then the units. The original viewer puts its traces under the raster.
   const lanesTop = Math.round((TOP + vp.h + vp.gap) * dpr) / dpr;
   const ry = VISOND ? Math.round((TOP + vp.h + vp.gap + tp.h + tp.gap) * dpr) / dpr : y0;
-  layout = { dpr, sw, sh, W, H, x: x0, y: ry, w: W * b / dpr, h: H * b / dpr };
+  layout = { dpr, sw, sh, W, H, x: x0, y: ry, w: W * b / dpr, h: noUnits() ? 0 : H * b / dpr };
   // the trace panel (traceH is 0 without one) and the time axis below everything
   if (VISOND) {
     layout.videoY = y0; layout.videoH = vp.h; layout.videoGap = vp.gap;
     layout.traceY = lanesTop; layout.traceH = tp.h; layout.axisY = layout.y + layout.h;
   } else { layout.traceY = layout.y + layout.h + tp.gap; layout.traceH = tp.h; layout.axisY = layout.traceY + tp.h; }
   cvs.width = W; cvs.height = H;
+  cvs.style.display = noUnits() ? "none" : "";
   Object.assign(cvs.style, { left: layout.x + "px", top: layout.y + "px",
                              width: layout.w + "px", height: layout.h + "px" });
   ov = document.getElementById("overlay");
@@ -1042,6 +1052,22 @@ function fmtDur(s) {
 }
 function fmtCbar(x) { return x >= 1 ? x.toLocaleString("en-US") : String(+x.toPrecision(2)); }
 
+// browser_visond: the stretch Play repeats (visond_player.js): a line at each end through the lanes and the units
+// (traces.js draws them on the lanes), and a bar on the time axis. The data are not tinted.
+function drawLoop(ctx) {
+  const lp = VISOND && Sonify.loopShown;
+  if (!lp) return;
+  const { x: px, w: pw } = layout, span = state.t1 - state.t0;
+  const xOf = (t) => px + (t - state.t0) / span * pw - Sonify.shiftCss;
+  const top = layout.traceH ? layout.traceY : layout.y, x0 = xOf(lp.a), x1 = xOf(lp.b);
+  ctx.save();
+  ctx.fillStyle = THEME.loop;
+  for (const x of [x0, x1]) if (x >= px - 0.5 && x <= px + pw + 0.5) ctx.fillRect(x - 0.75, top, 1.5, layout.axisY - top);
+  const a = Math.max(px, x0), b = Math.min(px + pw, x1);
+  if (b > a) ctx.fillRect(a, layout.axisY, b - a, 4);
+  ctx.restore();
+}
+
 function drawOverlay() {
   const { dpr, x: px, y: py, w: pw, h: ph } = layout;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1064,7 +1090,7 @@ function drawOverlay() {
     ctx.fillStyle = "rgba(78,168,255,0.22)"; ctx.fillRect(wx0, OV_Y, wx1 - wx0, OV_H);
     ctx.strokeStyle = "#4ea8ff"; ctx.strokeRect(wx0 + 0.5, OV_Y + 0.5, wx1 - wx0 - 1, OV_H - 1);
   }
-  if (VISOND) {        // on white, the raster's pale cells need an edge
+  if (VISOND && !noUnits()) {        // on white, the raster's pale cells need an edge
     ctx.strokeStyle = THEME.ink3; ctx.lineWidth = 1;
     ctx.strokeRect(px - 0.5, py - 0.5, pw + 1, ph + 1);
   }
@@ -1089,6 +1115,8 @@ function drawOverlay() {
     ctx.fillText(fmtNum(t, step), xx, ay + 8);
   }
   ctx.fillStyle = ink; ctx.fillText("Time (s)", px + pw / 2, ay + 28);
+  drawLoop(ctx);
+  if (noUnits()) { Sonify.drawHead(ctx); return; }     // no unit axis and no color bar
 
   // neuron axis
   const L = lay(), nspan = state.n1 - state.n0;
@@ -1109,7 +1137,7 @@ function drawOverlay() {
       ctx.fillText(q.toLocaleString("en-US"), px - 16, yOf(q));
     if (VISOND) for (const sg of meta.segments) {      // name each track beside its band
       const ya = Math.max(py, yOf(sg.start)), yb = Math.min(py + ph, yOf(sg.end));
-      if (yb - ya >= 14) ctx.fillText(`track ${sg.probe + 1}`, px - 46, (ya + yb) / 2);
+      if (yb - ya >= 14 && !compactView()) ctx.fillText(VISOND && VISOND.tracks && VISOND.tracks[sg.probe] && VISOND.tracks[sg.probe].name || `track ${sg.probe + 1}`, px - 46, (ya + yb) / 2);
     }
   } else {
     // probe and shank bands with labels; clicking a label (or band) zooms to it
@@ -1141,12 +1169,12 @@ function drawOverlay() {
     }
   }
   ctx.restore();
-  ctx.save(); ctx.translate(16, py + ph / 2); ctx.rotate(-Math.PI / 2);
+  if (!compactView()) { ctx.save(); ctx.translate(16, py + ph / 2); ctx.rotate(-Math.PI / 2);
   ctx.fillStyle = ink; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.font = "12px Arial";
   ctx.fillText(L.name === "rows" ? "Neuron (probe, shank, depth: shallow at top)"
     : L.name === "depth" ? `Position along shank, to scale (${DEPTH_H} µm per neuron; shallow at top)`
     : VISOND && L.axis ? L.axis : "Neuron, " + (L.axis || "Rastermap order"), 0, 0);
-  ctx.restore();
+  ctx.restore(); }
 
   // pinned tooltip: outline the cell it describes
   if (pinned) {
@@ -1156,7 +1184,7 @@ function drawOverlay() {
   }
 
   // colorbar
-  const s = state[state.mode], cx = px + pw + 18, cw = 14, over = state.spikes === "overlay";
+  const cp = compactView(), s = state[state.mode], cx = px + pw + (cp ? 6 : 18), cw = cp ? 8 : 14, over = state.spikes === "overlay";
   const lut = meta.colormaps[s.cmap];
   for (let i = 0; i < ph; i++) {
     const t = 1 - (i + 0.5) / ph, q = Math.round(t * 255);
@@ -1174,7 +1202,7 @@ function drawOverlay() {
     ctx.fillStyle = THEME.burst; ctx.fillText("B", cx + cw / 4, py - 2);
     ctx.fillStyle = THEME.tonic; ctx.fillText("T", cx + 3 * cw / 4, py - 2);
   }
-  ctx.font = "11px Arial"; ctx.fillStyle = ink2; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+  ctx.font = (cp ? "10px" : "11px") + " Arial"; ctx.fillStyle = ink2; ctx.textAlign = "left"; ctx.textBaseline = "middle";
   const tick = (val, yy) => {
     ctx.strokeStyle = ink2; ctx.beginPath(); ctx.moveTo(cx + cw, yy); ctx.lineTo(cx + cw + 4, yy); ctx.stroke();
     ctx.fillText(fmtCbar(val), cx + cw + 7, yy);
@@ -1193,6 +1221,7 @@ function drawOverlay() {
   }
   // The label. A ViSoND session reads it downward, its bottom toward the bar (Matt, 2026-12-02:
   // "rotate the label 180 degrees so that its bottom faces the color bar"); the original reads upward.
+  if (cp) { ctx.fillStyle = ink2; ctx.textAlign = "center"; ctx.textBaseline = "bottom"; ctx.fillText("rate", cx + cw / 2 + 4, py - 3); Sonify.drawHead(ctx); return; }   // (the title is in Help)
   ctx.save(); ctx.translate(cx + cw + 62, py + ph / 2); ctx.rotate(VISOND ? Math.PI / 2 : -Math.PI / 2);
   ctx.fillStyle = ink; ctx.textAlign = "center"; ctx.font = "12px Arial";
   const what = { all: "firing rate", tonic: "tonic firing rate", burst: "burst-spike rate",
@@ -1214,6 +1243,12 @@ function updateStatus() {
   // in a ViSoND session the rows are units, and the sound's state comes first
   const words = (text) => VISOND ? text.replace(/\bpositions\b/g, "units").replace(/\bneurons\b/g, "units") : text;
   const sound = VISOND ? Sonify.status().replace(/^ · /, "") : "";
+  if (noUnits()) {
+    document.getElementById("status").textContent = (sound ? sound + " · " : "") +
+      `${state.t0.toFixed(3)} to ${state.t1.toFixed(3)} s (${fmtDur(state.t1 - state.t0)}) · ` +
+      `${nsp.toLocaleString("en-US")} ${(VISOND.rolls && VISOND.rolls[0].noun) || "pulse"}s in window`;
+    return;
+  }
   document.getElementById("status").textContent = (sound ? sound + " · " : "") + words(
     `${state.t0.toFixed(3)} to ${state.t1.toFixed(3)} s (${fmtDur(state.t1 - state.t0)}) · ` +
     (state.ymode === "depth"
@@ -1330,7 +1365,7 @@ function setupInteraction() {
     if (IS_MAC && e.ctrlKey) d *= 6;
     const f = Math.exp(d * 0.0015);
     const inLeft = m.x < layout.x, inPlotX = m.x >= layout.x && m.x <= layout.x + layout.w;
-    if (!Traces.hit(m) && !VideoPanel.hit(m) && (inLeft || (e.shiftKey && inPlotX)))   // over the traces or the video: always time
+    if (!noUnits() && !Traces.hit(m) && !VideoPanel.hit(m) && (inLeft || (e.shiftKey && inPlotX)))   // over the traces or the video: always time
       zoomNeurons(f, Math.min(Math.max(nAt(m.y), state.n0), state.n1));
     else zoomTime(f, Math.min(Math.max(tAt(m.x), state.t0), state.t1));
   }, { passive: false });
@@ -1356,13 +1391,20 @@ function setupInteraction() {
     const m = toLocal(e);
     // preventDefault below keeps focus where it was; release it so the keys work
     if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+    // browser_visond: Shift + drag across the lanes or units chooses the stretch Play repeats; Shift + click removes it
+    if (VISOND && e.button === 0 && e.shiftKey && !e.ctrlKey && !e.metaKey && m.x >= layout.x && m.x <= layout.x + layout.w &&
+        m.y >= loopTop() && m.y <= layout.axisY + 24) {
+      drag = { kind: "loop", x: m.x, y: m.y };
+      Sonify.holdView(true);        // a scrolling picture holds under the pointer, so the box is the stretch chosen
+      e.preventDefault(); return;
+    }
     const hb = e.button === 0 && hitAt(m);
     if (hb) { state.n0 = hb.n0; state.n1 = hb.n1; clampView(); requestRender(); e.preventDefault(); return; }
     if (!VISOND && m.y >= OV_Y && m.y <= OV_Y + OV_H && m.x >= layout.x && m.x <= layout.x + layout.w) {
       drag = { kind: "overview" }; jumpOverview(m.x); return;
     }
     // over the behavioral traces: right-click hides one; drags change time only
-    const inTr = Traces.hit(m) || VideoPanel.hit(m);
+    const inTr = noUnits() || Traces.hit(m) || VideoPanel.hit(m);      // without units every drag is in time
     if (inTr && e.button === 2) { Traces.hideAt(m); e.preventDefault(); return; }
     // Ctrl + drag, Cmd + drag (macOS) or right-drag
     const boxMode = e.ctrlKey || (IS_MAC && e.metaKey) || e.button === 2;
@@ -1371,6 +1413,10 @@ function setupInteraction() {
     e.preventDefault();
   });
   const hitAt = (m) => hitboxes.find((h) => m.x >= h.x0 && m.x <= h.x1 && m.y >= h.y0 && m.y <= h.y1);
+  // the loop's gesture: where it can start, the time under x as drawn (a scrolling view is shifted), and x kept on the plot
+  const loopTop = () => (layout.traceH ? layout.traceY : layout.y);
+  const tShown = (x) => state.t0 + (x - layout.x + (VISOND ? Sonify.shiftCss : 0)) / layout.w * (state.t1 - state.t0);
+  const onPlotX = (x) => Math.min(layout.x + layout.w, Math.max(layout.x, x));
   window.addEventListener("mousemove", (e) => {
     const m = toLocal(e);
     lastMouse = m; altHeld = e.altKey;
@@ -1393,10 +1439,19 @@ function setupInteraction() {
         height: Math.abs(m.y - drag.y) + "px" });
     } else if (drag && drag.kind === "overview") {
       jumpOverview(m.x);
+    } else if (drag && drag.kind === "loop") {
+      const x = onPlotX(m.x);
+      Object.assign(box.style, { display: "block", left: Math.min(x, drag.x) + "px", top: loopTop() + "px",
+        width: Math.abs(x - drag.x) + "px", height: (layout.axisY - loopTop()) + "px" });
     } else showHover(altHeld ? m : pinned);
   });
   window.addEventListener("mouseup", (e) => {
-    if (drag && drag.kind === "box") {
+    if (drag && drag.kind === "loop") {
+      box.style.display = "none";
+      const x = onPlotX(toLocal(e).x), ends = [tShown(drag.x), tShown(x)];      // both ends from the picture as it is
+      Sonify.holdView(false);
+      if (Math.abs(x - drag.x) <= 4) Sonify.clearLoop(); else Sonify.setLoop(...ends);
+    } else if (drag && drag.kind === "box") {
       box.style.display = "none";
       const m = toLocal(e);
       if (Math.abs(m.x - drag.x) > 4) {
@@ -1437,6 +1492,15 @@ function setupInteraction() {
   }
 
   window.addEventListener("keydown", (e) => {
+    // browser_visond: M drops a mark where the line is, while playing. It works wherever the keyboard is, a slider, a
+    // menu or a number box included (an m means nothing there), except where letters are typed.
+    const el = e.target, typing = el.tagName === "TEXTAREA" || el.isContentEditable ||
+      (el.tagName === "INPUT" && ["text", "search", "email", "password", "url", "tel"].includes(el.type));
+    if (VISOND && (e.key === "m" || e.key === "M") && !e.ctrlKey && !e.metaKey && !e.altKey && !typing) {
+      e.preventDefault();
+      if (!e.repeat) Sonify.mark(e.timeStamp);
+      return;
+    }
     if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
     if (e.ctrlKey || e.metaKey) return;        // Ctrl / Cmd combinations belong to the browser
     const ts = state.t1 - state.t0, ns = state.n1 - state.n0;
@@ -1756,10 +1820,12 @@ function runPctTest() {
     initGL();
     if (VISOND) VisondMode.defaults(state);
     resetView();
+    if (VISOND && VISOND.view_s) state.t1 = Math.min(TE, TS + VISOND.view_s);     // a session may open on a window
     readHash();
     clampView();
     setupControls();
     Sonify.setup();
+    if (VISOND) Clip.setup();          // the Save clip button (visond_clip.js)
     Traces.setup();
     VideoPanel.setup();
     if (VISOND) VisondMode.apply();
@@ -1796,6 +1862,14 @@ function runPctTest() {
       console.log("trace self-test", r);
       document.getElementById("status").textContent = testNote = `Trace self-test: ${r.passed} of ${r.total} checks passed` +
         ` (${r.traces.length} traces loaded)` + (bad.length ? `; FAILED: ${bad.join("; ")}` : "") + "; details in console / window.__traceTest";
+    } else if (new URLSearchParams(location.search).has("audiotest")) {
+      document.getElementById("status").textContent = "Running the audio lane self-test";
+      const r = window.__audioTest = await Traces.audioTest();
+      const bad = r.checks.filter((c) => !c.pass).map((c) => c.name);
+      console.log("audio lane self-test", r);
+      document.getElementById("status").textContent = testNote = r.error ? "Audio lane self-test: " + r.error :
+        `Audio lane self-test: ${r.passed} of ${r.total} checks passed` + (bad.length ? `; FAILED: ${bad.join("; ")}` : "") +
+        "; details in console / window.__audioTest";
     } else if (new URLSearchParams(location.search).has("videotest")) {
       document.getElementById("status").textContent = "Running the video self-test";
       const r = window.__videoTest = await VideoPanel.test();
@@ -1804,6 +1878,14 @@ function runPctTest() {
       document.getElementById("status").textContent = testNote = r.error ? "Video self-test: " + r.error :
         `Video self-test: ${r.passed} of ${r.total} checks passed` + (bad.length ? `; FAILED: ${bad.join("; ")}` : "") +
         "; details in console / window.__videoTest";
+    } else if (new URLSearchParams(location.search).has("cliptest")) {
+      document.getElementById("status").textContent = "Running the clip self-test";
+      const r = window.__clipTest = await Clip.test(new URLSearchParams(location.search).get("cliptest"));
+      const bad = r.checks.filter((c) => !c.pass).map((c) => c.name);
+      console.log("clip self-test", r);
+      document.getElementById("status").textContent = testNote = r.error ? "Clip self-test: " + r.error :
+        `Clip self-test: ${r.passed} of ${r.total} checks passed` + (bad.length ? `; FAILED: ${bad.join("; ")}` : "") +
+        "; details in console / window.__clipTest";
     } else if (new URLSearchParams(location.search).has("pcttest")) {
       const r = window.__pctTest = runPctTest();
       const bad = r.checks.filter((c) => !c.pass).map((c) => c.name);
