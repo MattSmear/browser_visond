@@ -8,6 +8,7 @@
 // reference.py implements the same semantics on the CPU; ?test=1 compares the two.
 // sonify.js plays the view as sound (the Sonify button); ?sonifytest=1 checks it.
 // traces.js draws behavioral traces under the raster when data/traces.json exists; ?tracetest=1.
+// An image lane (traces.js, kind "image": the rotating waves) has its own self-test, ?imagetest=1.
 "use strict";
 
 const DATA = "data/";
@@ -957,8 +958,11 @@ function computeLayout() {
   const sw = stage.clientWidth, sh = stage.clientHeight;
   const cp = compactView(), mL = cp ? L_COMPACT : L, mR = cp ? RM_COMPACT : RM;
   const pw = Math.max(50, sw - mL - mR), phAll = Math.max(50, sh - TOP - BOT);
-  const vp = VideoPanel.panel(phAll, sw);   // height for the video above the lanes (a ViSoND session; 0 without one)
-  const tp = Traces.panel(phAll, phAll - vp.gap - vp.h);   // height for the behavioral traces under the raster
+  // height for the video above the lanes (a ViSoND session; 0 without one): its own, grown into the room that hidden
+  // lanes leave (Matt, 2026-12-10)
+  const vOwn = VideoPanel.panel(phAll, sw), spare = Traces.spare(phAll, phAll - vOwn.gap - vOwn.h);
+  const vp = VideoPanel.panel(phAll, sw, spare);
+  const tp = Traces.panel(phAll, phAll - vp.gap - vp.h, vp.grow);   // height for the behavioral traces under the raster
   const ph = noUnits() ? 0 : phAll - vp.gap - vp.h - tp.gap - tp.h;
   const b = state.block;
   const W = Math.max(4, Math.floor(pw * dpr / b)), H = Math.max(4, Math.floor(ph * dpr / b));
@@ -970,7 +974,7 @@ function computeLayout() {
   layout = { dpr, sw, sh, W, H, x: x0, y: ry, w: W * b / dpr, h: noUnits() ? 0 : H * b / dpr };
   // the trace panel (traceH is 0 without one) and the time axis below everything
   if (VISOND) {
-    layout.videoY = y0; layout.videoH = vp.h; layout.videoGap = vp.gap;
+    layout.videoY = y0; layout.videoH = vp.h; layout.videoGap = vp.gap; layout.videoGrow = vp.grow; layout.videoSpare = spare;
     layout.traceY = lanesTop; layout.traceH = tp.h; layout.axisY = layout.y + layout.h;
   } else { layout.traceY = layout.y + layout.h + tp.gap; layout.traceH = tp.h; layout.axisY = layout.traceY + tp.h; }
   cvs.width = W; cvs.height = H;
@@ -1832,6 +1836,11 @@ function runPctTest() {
     syncControls();
     computeLayout();
     setupInteraction();
+    // the rotating waves' sound and the drawing over their movie (spiral_sound.js), on a session that has them; after
+    // setupInteraction, so that its pointer handling over the movie comes after the viewer's
+    if (VISOND && VISOND.spiral_sound && typeof SpiralSound !== "undefined") await SpiralSound.setup();
+    // a dot on the video for each pulse of a lane that has a place and a color for it (roll_dots.js), when the session has them
+    if (VISOND && typeof RollDots !== "undefined") RollDots.setup();
     if (state.spikes !== "all") {        // a burst mode from the URL: detect before showing
       document.getElementById("loadMsg").textContent = "Detecting bursts";
       await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
@@ -1862,6 +1871,27 @@ function runPctTest() {
       console.log("trace self-test", r);
       document.getElementById("status").textContent = testNote = `Trace self-test: ${r.passed} of ${r.total} checks passed` +
         ` (${r.traces.length} traces loaded)` + (bad.length ? `; FAILED: ${bad.join("; ")}` : "") + "; details in console / window.__traceTest";
+    } else if (new URLSearchParams(location.search).has("imagetest")) {
+      const r = window.__imageTest = Traces.imageTest();
+      const bad = r.checks.filter((c) => !c.pass).map((c) => c.name);
+      console.log("image lane self-test", r);
+      document.getElementById("status").textContent = testNote = `Image lane self-test: ${r.passed} of ${r.total} checks passed` +
+        (bad.length ? `; FAILED: ${bad.join("; ")}` : "") + "; details in console / window.__imageTest";
+    } else if (new URLSearchParams(location.search).has("dottest")) {
+      document.getElementById("status").textContent = "Running the dot self-test";
+      const r = window.__dotTest = await RollDots.test();
+      const bad = r.checks.filter((c) => !c.pass).map((c) => c.name);
+      console.log("dot self-test", r);
+      document.getElementById("status").textContent = testNote = `Dot self-test: ${r.passed} of ${r.total} checks passed` +
+        (bad.length ? `; FAILED: ${bad.join("; ")}` : "") + "; details in console / window.__dotTest";
+    } else if (new URLSearchParams(location.search).has("wavesoundtest")) {
+      document.getElementById("status").textContent = "Running the wave sound self-test";
+      const r = window.__waveSoundTest = await SpiralSound.test();
+      const bad = r.checks.filter((c) => !c.pass).map((c) => c.name);
+      console.log("wave sound self-test", r);
+      document.getElementById("status").textContent = testNote = r.error ? "Wave sound self-test: " + r.error :
+        `Wave sound self-test: ${r.passed} of ${r.total} checks passed` + (bad.length ? `; FAILED: ${bad.join("; ")}` : "") +
+        "; details in console / window.__waveSoundTest";
     } else if (new URLSearchParams(location.search).has("audiotest")) {
       document.getElementById("status").textContent = "Running the audio lane self-test";
       const r = window.__audioTest = await Traces.audioTest();

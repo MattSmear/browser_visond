@@ -111,7 +111,7 @@ const VisondMode = {
   <b>Lanes</b>, one for each kind of behavior, marked by hand as notes in Ableton Live while watching this video: a
   mark for each note, from its start to its end. A row is one pitch (higher pitches higher), named at the left as Live
   names it (C3 = MIDI 60). Zoomed out, a mark is at least one note in that screen column. Point at a mark to read a few
-  of the marker's words and the note's start and end. Right-click a lane to hide it.<br>
+  of the marker's words and the note's start and end. Right-click a lane to hide it; its room goes to the video, until the video fills the window's width.<br>
   ${rows}<br><br>
   ${a.time ? esc(a.time) + " " : ""}${a.past_loop ? `${a.past_loop} notes drawn past the end of a loop set on their clip are shown where they were drawn; Live would not have played them. ` : ""}${a.replays ? `The ${a.replays} repeats Live would have played there are not shown. ` : ""}${(a.left_out || []).length ? `Left out: ${a.left_out.map(esc).join("; ")}.` : ""}<br><br>
   <b>Play:</b> the picture scrolls under a line and each mark crossing it plays its pitch, as long as the mark.
@@ -125,30 +125,38 @@ const VisondMode = {
   // The help text. Its lane paragraph names the lanes this session has (player.json: sniff, breathing, audio).
   // The help of a session of piano-roll lanes only (the electric fish).
   helpLanes() {
-    const r = VISOND.rolls, silent = r.filter((x) => x.silent).map((x) =>
-      `${x.label}: ${x.silent.toLocaleString("en-US")} of its ${x.times_s.length.toLocaleString("en-US")} marks play nothing, their rows have no note in its note map.`);
+    const r = VISOND.rolls, open = Object.hasOwn(VISOND.scale_maps || {}, VISOND.default_lane_scale) ? VISOND.default_lane_scale : "Chromatic (12-tone)",
+      dotted = r.some((x) => x.color && x.dot_x);
+    let vLo = Infinity, vHi = -Infinity;       // the loudness range of this session's notes (MIDI velocity), read from its data
+    for (const x of r) for (const v of x.velocity) { if (v < vLo) vLo = v; if (v > vHi) vHi = v; }
+    const velRange = vLo <= vHi ? ` onto MIDI velocity ${vLo} to ${vHi}` : "";
     return `
   <b>Zoom time:</b> mouse wheel. On a trackpad: two-finger vertical scroll, or pinch.<br>
   <b>Pan:</b> drag. Arrow keys also pan; so does a sideways two-finger swipe.<br>
   <b>Box zoom:</b> Ctrl + drag, ⌘ + drag on a Mac, or right-drag.<br>
   <b>Keys:</b> R whole session, + / − zoom time, S or space play and stop, M mark.<br><br>
   ${VisondMode.helpLoop()}<br><br>
-  <b>Lanes</b>, one for each fish (${r.map((x) => x.label).join(", ")}): one mark for each pulse in the data table,
-  at its time, as long as its note, in one of ${r[0].n_rows} rows. The row is 1 over the time since the previous pulse
-  of <b>any</b> fish, in log steps from ${(+r[0].edges_hz[0].toPrecision(3))} Hz (bottom) to
+  <b>Lanes</b>, one for each fish (${r.map((x) => x.label).join(", ")}): one mark for each pulse in the data table
+  except each fish's first (it has no earlier pulse of its own), at its time, as long as its note, in one of ${r[0].n_rows}
+  rows. The row is 1 over the time since the previous pulse of <b>the same</b> fish, in log steps from ${(+r[0].edges_hz[0].toPrecision(3))} Hz (bottom) to
   ${(+r[0].edges_hz[r[0].n_rows].toPrecision(4))} Hz (top), over the whole session. A mark means at least one pulse in
   that row in that screen column. Point at it to read the rates of its row, the note it plays, its loudness and its time.
   Nothing is filtered: a pulse the table gives to the wrong fish is drawn in that fish's lane.
-  ${VISOND.left_out ? `${VISOND.left_out} pulses before time 0, before the video starts, are left out. ` : ""}Right-click a lane to hide it.<br><br>
+  ${VISOND.left_out ? `${VISOND.left_out} pulses before time 0, before the video starts, are left out. ` : ""}Right-click a lane to hide it; its room goes to the video, until the video fills the window's width.<br><br>
+  ${dotted ? `<b>Colors and dots:</b> each fish has one color. Its lane's marks are drawn in it, and each of its pulses that has a
+  place in the table puts a dot of it on the video, at the fish's head. The dot is opaque when its pulse plays and fades away
+  over the <b>Fade</b> of <b>Sound settings</b>, <b>Dots</b> (seconds of the recording, so a slower Speed keeps it longer),
+  staying where it was put. Playing, the dots are those of the playhead's time; otherwise those of the time the video shows (the
+  pointer's, else the middle of the view). <b>Show</b> turns the dots off and <b>Size</b> sets how big they are. The dots of a
+  lane you hide go with it. A saved clip has them while Show is on.<br><br>` : ""}
   <b>Play:</b> the picture scrolls under a line and each mark crossing it plays its note, with its own loudness (the
-  pulse's peak size, scaled within that fish) and length (from the width of its waveform). <b>Speed</b>, next to Play,
-  is how fast it goes compared with real time. In <b>Sound settings</b> each fish can be switched off or given another
-  instrument.<br><br>
-  <b>Scale</b> (in <b>Sound settings</b>) opens on each fish's own note map: the fish's rows are shifted up by its own
-  number of semitones, then each note is moved to a note of its map. ${silent.join(" ")} Choosing a scale and key
-  replaces every fish's map with that scale, the way Ableton Live's Scale effect does it: each note moves to a note of
-  the scale inside its own octave, so neighboring rows often play the same note and each fish keeps its range. Then no
-  row is silent. The picture does not change.<br><br>
+  smaller of the pulse's two phases divided by the larger, ranked within that fish${velRange}) and length (from the width of its waveform). <b>Speed</b>, next to Play,
+  is how fast it goes compared with real time. In <b>Sound settings</b> each fish can be switched off, given another
+  instrument${VISOND.lane_volume ? ` or turned up or down with its own small slider (its MIDI volume, 0 to 127)` : ""}.<br><br>
+  <b>Scale</b> and <b>Key</b> (in <b>Sound settings</b>) open on ${open} in C: each fish's rows are shifted up by
+  its own number of semitones, then each note moves to a note of the scale and key inside its own octave, the way
+  Ableton Live's Scale effect does it, so with a scale of fewer than twelve notes neighboring rows often play the same note,
+  and each fish keeps its range. No row is silent. The picture does not change.<br><br>
   <b>Video:</b> above the lanes. It shows the frame at the time under the pointer, otherwise at the middle of the view;
   while playing it follows the playhead. Drag the bar under it to change its height (double-click: back).<br>
   The view and the sound settings are saved in the address, so they can be bookmarked.`;
@@ -161,13 +169,105 @@ const VisondMode = {
   <b>Mark:</b> while playing, <b>M</b> drops a mark where the line is, on the <b>Marks</b> lane. From the next time the
   line reaches it, it plays a drum sound (<b>Marks</b> under <b>Drums</b> in <b>Sound settings</b>). Marks are not saved
   yet: reloading the page clears them.<br>
-  <b>Save clip</b> (next to Play) saves the loop as a video file at the Speed chosen, to the browser's downloads: the
-  plot as Play shows it, with the notes Play plays (as set in <b>Sound settings</b>)${VISOND.audio ? ` and, only when
-  <b>Song</b> is checked, the recording's own sound` : ""}, at most 60 s long. The sound in the file is AAC, or Opus
-  where the browser cannot make AAC (Firefox).`;
+  <b>Save menu</b> (next to Play) opens a menu at the upper left with a box for each thing it can save from the loop, at the
+  Speed chosen, to the browser's downloads. <b>ViSoND (video + sound)</b> is a video file of the plot as Play shows it, with the
+  notes Play plays (as set in <b>Sound settings</b>)${VISOND.audio ? ` and, only when <b>Song</b> is checked, the recording's own sound` : ""},
+  at most 300 s long (the loop divided by the Speed); the sound in it is AAC, or Opus where the browser cannot make AAC
+  (Firefox). <b>Video only</b> is the same picture without the sound. <b>Sound only</b> is the sound alone, a WAV file (16 bits,
+  48 kHz, stereo). <b>MIDI file</b> is the notes, one track for each instrument with its volume, pan and release, in a Standard
+  MIDI File; what is not a MIDI note (a drum sample${VISOND.audio ? `, the recording's own sound` : ""}, the rotating waves' sound) is not in it.
+  Tick what you want, then press <b>Save</b>. With several things ticked the browser may ask once to allow several downloads:
+  choose Allow.`;
+  },
+
+  // The sound of the rotating waves (spiral_sound.js).
+  helpWaveSound() {
+    const ss = VISOND.spiral_sound, lo = ss && Number.isFinite(ss.amp_lo) ? ss.amp_lo : null;
+    const sep = ss && ss.ears_px ? Math.hypot(ss.ears_px[1][0] - ss.ears_px[0][0], ss.ears_px[1][1] - ss.ears_px[0][1]) * ss.pix_mm : null;
+    return `
+  <b>Play:</b> the picture scrolls under a line and each wave sounds, from its first frame to its last. <b>Speed</b>,
+  next to Play, is how fast it goes compared with real time; it opens at 1/20. Below 1/16 the movie steps from frame to
+  frame instead of playing.<br>
+  <b>Sound:</b> two ears sit on the cortex, fixed and not drawn: level with each other${sep ? `, ${sep.toFixed(1)} mm apart` : ""},
+  either side of the middle of the waves' centres. Each wave has an emitter on its rim where the phase is zero (the
+  radius is the detected one, frame by frame), drawn as a dot on the movie. Eight bars, 45° apart, are fixed around the
+  wave's centre; crossing a bar starts that bar's note (bar 0 at 0°, along +x, the others going toward +y, down the image: eight steps
+  of the scale chosen under Waves, <b>Scale</b>, in C, from its first note at or above C4; at first Pentatonic Minor, C4,
+  D#4, F4, G4, A#4, C5, D#5, F5), held until the next bar is crossed, on the instrument chosen (<b>Instrument</b>, below; the
+  marimba at first). Between frames the centre, radius
+  and rim angle go in a straight line. Each ear hears the emitter softer with distance (0.3 / (1 + d / 2 mm)) and later
+  with distance (distance / ear separation × 0.66 ms), and, if <b>Doppler</b> is above 0 (it starts at 0), higher when it comes toward that ear
+  (<b>Doppler</b> semitones for 32 mm/s). Waves that overlap in time each sound.${lo !== null ? ` A wave is silent while
+  the amplitude at its emitter, averaged over 3 frames (its own and the one before and after), is under
+  ${lo.toFixed(3)} % (the lanes' white: the 1st percentile of every block and frame).` : ""}<br>
+  <b>The dot</b> on each sounding wave's emitter is the negative of the lanes' color for the phase and amplitude there
+  (255 minus each of red, green and blue). The wheel at the top right of the movie holds the lanes' colors, phase
+  around it (0 at the right, rising counterclockwise) and amplitude from the white centre out${ss && ss.amp_scale === "log" ? ", on the lanes' log scale" : ""}
+  (the circle beside it names them: r = amplitude, θ = phase); the same dot moves in it,
+  at the emitter's phase and amplitude.<br>
+  <b>Instrument</b>, under Waves in <b>Sound settings</b>: the marimba at first; the organ (synthesized: it glides from note
+  to note with no new attack) or any of the page's ${VISOND.soundfont && VISOND.soundfont.presets ? VISOND.soundfont.presets.length : 128} instruments, the ones the other lanes play (each crossing of a bar starts a new note
+  with the instrument's own attack, and the note before ends with its own release; each ear keeps its own delay, level
+  and Doppler). The first instrument chosen takes a moment: the instrument file is read then.<br>
+  In <b>Sound settings</b>, under Waves: Doppler, the instrument, the scale, the time difference between the ears, pitch glide while a note holds,
+  skipping stretches with no wave (after 0.6 s of silence the line goes on from the next wave; not while a loop is
+  set), looping the wave on the screen, and the drawing (the dots and the wheel); then, at the bottom, the drum the
+  Marks lane plays. <b>Volume</b> is the waves' volume.
+  The settings are saved in the address.<br>
+  <b>Save menu</b> puts the waves' sound in the video and the sound file; the MIDI file has only the notes.<br>`;
+  },
+
+  // The help of a session of image lanes (ViSoND/spirals/make_page.py: the rotating waves of a widefield session).
+  helpImages() {
+    const a = VISOND.image_lanes, img = Traces.debug.list.find((t) => t.image && t.value === "dff"), lim = img && img.limit ? img.limit : null;
+    const pa = Traces.debug.list.find((t) => t.image && t.value === "phase_amp"), vc = VISOND.video && VISOND.video.colors;
+    const fmt = (v, d) => (+v).toLocaleString("en-US", { maximumFractionDigits: d });
+    return `
+  <b>Zoom time:</b> mouse wheel. On a trackpad: two-finger vertical scroll, or pinch.<br>
+  <b>Pan:</b> drag. Arrow keys also pan; so does a sideways two-finger swipe.<br>
+  <b>Keys:</b> R whole session, + / − zoom time, S or space play and stop, M mark.<br><br>
+  ${VisondMode.helpLoop()}<br><br>
+  <b>Lanes:</b> ${fmt(a.window_s[1] - a.window_s[0], 0)} s of widefield imaging, session ${a.session}, ${fmt(a.window_s[0], 0)}
+  to ${fmt(a.window_s[1], 0)} s, ${a.hemisphere} hemisphere (Ye et al., Steinmetz lab). The cortex is cut into
+  ${fmt(a.n_blocks, 0)} blocks of ${a.bin_px} × ${a.bin_px} camera pixels (${fmt(1000 * a.mm_per_block, 0)} µm); each column of
+  a picture is a frame (35 a second). ${a.rows_are === "lines" ? `In <b>x-t</b> each row is one column of the camera
+  image (${fmt(a.n_columns, 0)} of them, left to right from the top of the lane down), all its blocks taken together; in
+  <b>y-t</b> each row is one row of the camera image (${fmt(a.n_rows, 0)}, top to bottom). A column's or row's blocks
+  are combined as amplitude and phase together, so where they disagree in phase it comes out paler.` : `Each row of a
+  picture is a block. <b>x-t</b> orders the rows by x (left to right on the camera image), and blocks of the same x by y
+  (top to bottom); <b>y-t</b> by y, then x. A screen pixel holds several blocks.`}<br>
+  ${pa ? `<b>Phase and amplitude</b> in one color: the hue is the phase of the 2 to 8 Hz band of the frame-to-frame
+  change of the signal (the authors' method, ${a.components} components), red at 0 and going on to yellow, green, cyan,
+  blue and magenta as the phase rises; the amplitude (the size of that band-passed change over the mean image, in %)
+  takes it from white, at ${fmt(pa.ampLo, 3)} % and below (the 1st percentile of every block and frame), to full color,
+  at ${fmt(pa.ampHi, 2)} % and above (the 99th)${pa.ampLog ? `, on a log scale: each doubling of the amplitude is the
+  same step toward full color, and ${fmt(Math.sqrt(pa.ampLo * pa.ampHi), 2)} % is halfway` : ""}. A screen pixel that holds several blocks shows the mean of their
+  phases and amplitudes taken together, so blocks that disagree in phase come out paler.${a.smoothing ? ` The lanes are
+  drawn smoothed along time, the way Matt smooths a place map but in one dimension: each frame becomes
+  ${a.smoothing.upsample} columns, then a Gaussian of ${a.smoothing.sigma_frames} frame (cut at twice that, mirrored at the
+  ends), on the amplitude and phase taken together. Pointing at a lane reads the frame's own values; the movie is not
+  smoothed.` : ""} The wheel at the top right of
+  the movie shows the colors: phase around it, amplitude from its white centre out.<br>` : `
+  <b>Phase</b>, around the color circle: the phase of the 2 to 8 Hz band of the frame-to-frame change of the signal
+  (the authors' method, ${a.components} components). Where the blocks of a screen pixel disagree, the color fades to
+  gray.<br>
+  <b>dF/F</b>: that band-passed change over the mean image, in %, white at 0${lim ? `, from −${fmt(lim, 2)} % to
+  +${fmt(lim, 2)} %` : ""}.<br>`}
+  <b>Waves</b>: each of the ${fmt(a.n_waves, 0)} rotating waves the authors detected here (radius 0.69 mm and up, 2
+  frames and up, centre in this hemisphere), a bar from half a frame before its first frame to half a frame after its
+  last.${VISOND.spiral_sound ? " The waves sound when playing (below)." : " It makes no sound."}<br>
+  Point at a picture to read the value and where its blocks are. Right-click a lane to hide it.<br><br>
+  ${VISOND.video ? `<b>Video:</b> above the lanes, ${vc === "phase_amp" ? "the phase and amplitude of every camera pixel (the whole image, both hemispheres, nothing masked), in the lanes' colors" : vc && vc.startsWith("phase_amp_") ? `the phase and amplitude of every camera pixel (the whole image, both hemispheres, nothing masked), a movie whose amplitude is on a ${vc.slice(10)} scale, where the lanes' is on a ${pa && pa.ampLog ? "log" : "linear"} scale` : vc === "rbcircle" ? "the phase of every camera pixel (the whole image, both hemispheres, nothing masked) in rbcircle, an older movie than the lanes: its colors are not theirs" : "a movie whose colors this page does not know"},
+  one picture per frame. It shows the frame at the time under the pointer, otherwise at the middle of the view; while
+  playing it follows the playhead. Drag the bar under it to change its height (double-click: back).<br><br>` : ""}
+  ${VISOND.spiral_sound ? VisondMode.helpWaveSound() : `<b>Play:</b> the picture scrolls under a line. Nothing sounds yet.
+  <b>Speed</b>, next to Play, is how fast it goes compared with real time.<br>`}
+  Method: ${a.method}.<br>
+  The view is saved in the address, so it can be bookmarked.`;
   },
 
   help() {
+    if (VISOND.raster === false && VISOND.image_lanes) return VisondMode.helpImages();
     if (VISOND.raster === false) return VISOND.rolls && VISOND.rolls[0].row_names ? VisondMode.helpMarked() : VisondMode.helpLanes();
     const sn = VISOND.sniff, breathing = VISOND.breathing !== false, audio = VISOND.audio, sp = VISOND.spectrogram;
     const evs = (VISOND.events || []).filter((e) => !e.grows);       // the lab's lanes (the Marks lane has its own words)
@@ -187,8 +287,8 @@ const VisondMode = {
   <b>Speed</b>, next to Play, is how fast it goes compared with real time, and does not change
   with zoom. ${VISOND.pitch_by === "order" ? "Units next to each other in the order of the picture share a note" : "Units that fire alike share a note"}; <b>Notes</b> (in <b>Sound settings</b>) sets how
   many notes the units are shared among${VISOND.pitch_order === "none" ? "; units are put on the picture in the order of their numbers, not by how alike they fire, so a unit higher up can be lower in pitch" : ", and a unit higher on the picture is never lower in pitch" + (VISOND.pitch_order === "track" ? " (within its track: each track runs through the notes from its own bottom unit)" : "")}.
-  Each track has its own instrument.${sn ? " Each inhalation plays one drum note, higher for faster sniffing." : ""}${evs.length ? " " +
-    evs.map((e) => `Each ${e.noun} plays one drum note (${e.label}: note ${e.drum_note} of the standard drum kit; <b>Drums</b> in <b>Sound settings</b> switches it off or changes it).`).join(" ") : ""}
+  Each track has its own instrument.${sn ? " Each inhalation plays one note, higher for faster sniffing: each step of sniffing rate is the next note of the units' <b>Scale</b> and <b>Key</b>, from the sniffs' own <b>Lowest note</b> up (<b>Sniffs</b> in <b>Sound settings</b>)." : ""}${evs.length ? " " +
+    evs.map((e) => `Each ${e.noun} plays one drum note (${e.label}: note ${e.drum_note} of the standard drum kit; <b>Drums</b> in <b>Sound settings</b> switches it off or changes it).`).join(" ") : ""}${evs.length && VISOND.drum_samples ? ` The <b>Drums</b> menus also offer the drum samples <b>${VISOND.drum_samples.name}</b>: a sample plays once, to its own end, at its own pitch.` : ""}${sn && VISOND.drum_samples && (VISOND.drum_samples.instruments || []).length ? ` The sniffs' <b>Instrument</b> menu also offers ${VISOND.drum_samples.instruments.map((q) => `<b>${q.name}</b>`).join(", ")}: each sniff plays the sample at its note's pitch (faster for a higher note), once, to its end.` : ""}
   All spikes sound, whichever the picture shows.${audio ? ` In <b>Sound settings</b>, <b>Song</b> (off when the page opens) plays
   the recording's own sound along with the picture, at the Speed you chose, as a tape does: slower is also lower in pitch.
   <b>Spike notes</b> switches the notes of the spikes off, so that the song plays alone. The song and the spikes each have a volume.` : ""}<br><br>
@@ -226,8 +326,8 @@ const VisondMode = {
   fastest sniffing on top; the lowest and highest rows also take rates below and above that
   range). A mark means at least one inhalation in that row in that screen column; zoomed in, each
   mark is one inhalation. Point at it to read the rate range, the note it plays and its time.
-  The Spikes menu does not change the lanes.` : " The Spikes menu does not change the lanes."}${evs.length ? ` ${evs.map((e) => `<b>${e.label}</b> is a lane with one mark for each ${e.noun}, at its time (${e.times_s.length} in all); zoomed out, a mark is at least one ${e.noun} in that screen column. Point at it to read the time and the drum it plays.`).join(" ")}` : ""} Drag the bar under the lanes to resize them;
-  right-click a lane to hide it.<br>
+  The Spikes menu does not change the lanes.` : " The Spikes menu does not change the lanes."}${(VISOND.signals || []).map((s) => ` <b>${s.label}</b> (${s.unit}) is a recorded signal as a line, its lowest value at the bottom and its highest at the top; it makes no sound. Point at it to read its value.`).join("")}${evs.length ? ` ${evs.map((e) => `<b>${e.label}</b> is a lane with one mark for each ${e.noun}, at its time (${e.times_s.length} in all); zoomed out, a mark is at least one ${e.noun} in that screen column. Point at it to read the time and the drum it plays.`).join(" ")}` : ""} Drag the bar under the lanes to resize them;
+  right-click a lane to hide it (its room goes to the video, until the video fills the window's width).<br>
   In a narrow window (a phone held upright) the page is drawn with less text: the options that choose how the picture
   is drawn (Color by, Neurons, Spikes, Cell, Color range, Map) are behind the <b>View</b> button, each lane's name is
   inside the lane, at its top left, what is under the pointer is inside the lane, at its right, the units have no axis title
