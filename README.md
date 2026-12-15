@@ -18,6 +18,8 @@ from its own 5th percentile firing rate (lightest) to its 95th (darkest).
 - **Speed** sets how fast the picture scrolls and the notes play, compared with real time.
 - **Sound settings** changes volume, scale, key, how many notes the units share, the lowest
   note, an instrument for each track and for the sniffs, and how long the notes ring.
+- The sniffs open on the 808 bass drum `BD B 808 Decay C 04` from the lowest note C0 (**Sound settings**, Sniffs, Instrument:
+  the two other bass drums, and the General MIDI instruments). A MIDI file leaves the bass drums out.
 
 ## The recording
 
@@ -33,6 +35,8 @@ notes. The raw breathing signal is drawn and makes no sound.
   with its author's blessing), changed to draw and play ViSoND data (`visond_mode.js`, `visond_player.js`, `visond_clip.js`,
   `save_files.js`, `roll_dots.js`, `spiral_sound.js`, `video_panel.js`, edits to `viewer.js` and `traces.js`). That repository has no license file.
 - `data/`: the session, in the viewer's file format (spike times, one row per unit, the breathing signal).
+- `data/drum_samples.sf2`: bass drums from the commercial sample pack 808 From Mars. They are bought, and
+  not free to reuse.
 - `video/`: the video of the recording, one view, shown above the lanes; its time is the recording's time.
 - `soundfont/`: **FluidR3_GM** by Frank Wen, MIT license (`soundfont/FluidR3_GM-copyright.txt`).
   The file is stored in 4 parts because GitHub refuses files over 100 MB. The page joins
