@@ -1218,7 +1218,7 @@ function blockOf(k) {
   return g ? { name: g[0], i: k - g[1], n: g[2] } : { name: "", i: k, n: VISOND.cuts.length };
 }
 function drawGaps(ctx) {
-  ctx.fillStyle = "#fff";
+  ctx.fillStyle = THEME.paper || "#fff";
   for (const [x, w] of gapSpans()) ctx.fillRect(x, layout.y, w, layout.h);
 }
 // The time axis of such a session: the time within each window, 0 at its mark (Matt: "label the time as the time within
@@ -1504,7 +1504,9 @@ function updateStatus() {
   if (testNote) { document.getElementById("status").textContent = testNote; return; }
   const { W, H, dpr } = layout, b = state.block;
   const dt = (state.t1 - state.t0) / W, dn = (state.n1 - state.n0) / H;
-  const nsp = lastDraw.i1 - lastDraw.i0;
+  // (a page whose lane has rates, the Datta lane's notes a second: the notes of the lists the lanes now have, not the session's ticks, which are the opening rate's)
+  const nsp = noUnits() && VISOND.rolls && VISOND.rolls.some((r) => r.rates)
+    ? VISOND.rolls.reduce((s, r) => s + lowerBound(r.times_s, state.t1) - lowerBound(r.times_s, state.t0), 0) : lastDraw.i1 - lastDraw.i0;
   // in a ViSoND session the rows are units, and the sound's state comes first
   const words = (text) => VISOND ? text.replace(/\bpositions\b/g, "units").replace(/\bneurons\b/g, "units") : text;
   const sound = VISOND ? Sonify.status().replace(/^ · /, "") : "";

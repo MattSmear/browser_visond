@@ -18,9 +18,9 @@ from its own 5th percentile firing rate (lightest) to its 95th (darkest).
 - **Speed** sets how fast the picture scrolls and the notes play, compared with real time.
 - **Sound settings** changes volume, scale, key, how many notes the units share, the lowest
   note, an instrument for each track and for the sniffs, and how long the notes ring.
-- The sniffs open on the 808 `808_Classic_C2` from the lowest note C0 (**Sound settings**, Sniffs, Instrument: the General MIDI
-  instruments, then the 94 808s of the Free 808 Producer Kit; a sniff plays one at its note's pitch, to its end). A MIDI
-  file leaves them out.
+- The sniffs open on the 808 `808_Classic_C2` from the lowest note C0 (**Sound settings**, Sniffs, Instrument: the Fischer TR-808 samples, the General MIDI instruments, then the 94 808s of the Free 808 Producer Kit; a sniff plays one of the samples at its note's
+  pitch, to its end). A MIDI file leaves the sniffs' sample instruments out; a Fischer sample that stands for a General MIDI
+  drum note is that note in it.
 
 ## The recording
 
@@ -36,9 +36,8 @@ notes. The raw breathing signal is drawn and makes no sound.
   with its author's blessing), changed to draw and play ViSoND data (`visond_mode.js`, `visond_player.js`, `visond_clip.js`,
   `save_files.js`, `roll_dots.js`, `spiral_sound.js`, `video_panel.js`, edits to `viewer.js` and `traces.js`). That repository has no license file.
 - `data/`: the session, in the viewer's file format (spike times, one row per unit, the breathing signal).
-- `data/drum_samples.sf2`: the 94 one-shot 808s of the Free 808 Producer Kit by TizWildin Entertainment (https://github.com/GareBear99/Free-808-Producer-Kit), the
-  instruments the Sniffs' Instrument menu offers after the General MIDI ones. Its README says they are free to use in
-  commercial and non-commercial productions, no credit required, and not to be redistributed as a sample pack.
+- `data/drum_samples.sf2`: the 116 samples of a real Roland TR-808 by Michael Fischer (Technopolis, 1994; https://github.com/tidalcycles/sounds-tr808-fischer; CC0 1.0),
+  the sounds the Drums menus offer first, and in the Sniffs' Instrument menu; after them the 94 one-shot 808s of the Free 808 Producer Kit by TizWildin Entertainment (https://github.com/GareBear99/Free-808-Producer-Kit), which its README says are free to use in commercial and non-commercial productions, no credit required, and not to be redistributed as a sample pack.
 - `video/`: the video of the recording, one view, shown above the lanes; its time is the recording's time.
 - `soundfont/`: **FluidR3_GM** by Frank Wen, MIT license (`soundfont/FluidR3_GM-copyright.txt`).
   The file is stored in 4 parts because GitHub refuses files over 100 MB. The page joins

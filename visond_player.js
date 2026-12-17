@@ -13,7 +13,9 @@
 //    each (a hand clap, a bass drum), all on channel 9, the drum channel; each lane can be switched
 //    off and given another drum sound. A session with drum samples (player.json "drum_samples", Matt,
 //    2026-12-10: the 808 samples) offers them too: each plays once, to its end, on channel 15. Some of them (the bass
-//    drums) are also in the Sniffs' Instrument menu, played at each sniff note's pitch, each to its end.
+//    drums) are also in the Sniffs' Instrument menu, played at each sniff note's pitch, each to its end. A session may
+//    give "drum_volume" (0 to 127; Matt, 2026-12-16, "the 808 sounds are very quiet"): the MIDI volume of the drum
+//    channel and of channel 15, where otherwise the synth's own 100 stands (the piano-roll lanes play at 127).
 //  - A session with audio (the recording's own sound, traces.js) can play it along with the notes:
 //    the Song setting. The audio is handed over half a second at a time, each piece starting at the
 //    audio time the clock gives its first sample, at the Speed chosen (as on a tape: slower is lower
@@ -131,6 +133,12 @@ const VisondPlayer = (() => {
   const samples = () => (VISOND.drum_samples && lastChannelUsed() < SAMPLE_CHANNEL ? VISOND.drum_samples.sounds : []);
   const sampleOf = (n) => (n >= SAMPLE_BASE ? samples()[n - SAMPLE_BASE] || null : null);
   const drumName = (n) => (sampleOf(n) ? sampleOf(n).name : DRUMS[n - 35] || `note ${n}`);
+  // A sample that stands for General MIDI drum notes (drum_samples.sounds[].gm, the first the one a MIDI file gets; Matt, 2026-12-17: "the
+  // samples of this kit replace the drums in all visonds henceforth"): a lane that opens on one of those notes opens on the sample, and a
+  // saved MIDI file has the note (so a MIDI file is what it was). A note no sample stands for stays the standard kit's.
+  const gmOf = (s) => (s && Array.isArray(s.gm) ? s.gm : []);
+  const openingDrum = (n) => { const i = samples().findIndex((s) => gmOf(s).includes(n)); return i < 0 ? n : SAMPLE_BASE + i; };
+  const gmOfKey = (key) => { const s = samples().find((x) => x.key === key); return s && gmOf(s).length ? gmOf(s)[0] : null; };
   const evOn = (e) => `ev_${e.key}_on`, evNote = (e) => `ev_${e.key}_note`;
   // What a lane of events plays under settings c at `speed`: [channel, pitch, seconds held]. A sound of the standard kit
   // is held for the lane's note length; a drum sample plays once, to its own end, at its own pitch.
@@ -402,7 +410,7 @@ const VisondPlayer = (() => {
       const sniff = i === nTracks(), ch = sniff ? sniffChannel() : channelOf(i);
       if (sniff) {                                   // the sniffs: an instrument of the main file (bank 0) or a sample's
         const inst = instOf(c.sniffProg);
-        synth.controllerChange(ch, 0, inst ? VISOND.drum_samples.bank : 0);
+        synth.controllerChange(ch, 0, inst ? (inst.bank ?? VISOND.drum_samples.bank) : 0);       // (an instrument says its bank when the file has more than one kit)
         synth.programChange(ch, inst ? inst.program : c.sniffProg);
       } else synth.programChange(ch, c.prog[i]);
       synth.controllerChange(ch, 72, c.ring);        // MIDI "release time": 64 = the instrument's own
@@ -418,11 +426,13 @@ const VisondPlayer = (() => {
       synth.midiChannels[DRUM_CHANNEL].setDrums(true);     // (channel 9 is drums from the start; this says so)
       synth.programChange(DRUM_CHANNEL, 0);
       synth.controllerChange(DRUM_CHANNEL, 72, 64);
+      if (VISOND.drum_volume !== undefined) synth.controllerChange(DRUM_CHANNEL, 7, VISOND.drum_volume);     // player.json "drum_volume"; else the synth's own 100
     }
     if (samples().length) {                          // the drum samples: their bank and instrument, their own release
       synth.controllerChange(SAMPLE_CHANNEL, 0, VISOND.drum_samples.bank);
       synth.programChange(SAMPLE_CHANNEL, VISOND.drum_samples.program);
       synth.controllerChange(SAMPLE_CHANNEL, 72, 64);
+      if (VISOND.drum_volume !== undefined) synth.controllerChange(SAMPLE_CHANNEL, 7, VISOND.drum_volume);
     }
     if (hasSniffs()) for (let ch = 0; ch <= Math.max(lastChannelUsed(), SAMPLE_CHANNEL); ch++)     // the two volumes
       synth.controllerChange(ch, 11, expression(ch === sniffChannel() ? c.sniffVol : c.vol, c));
@@ -530,6 +540,33 @@ const VisondPlayer = (() => {
     return Array.from({ length: r.n_rows }, (_, row) => {
       const incoming = row + 1 + r.shift, above = ((incoming - root) % 12 + 12) % 12;
       return incoming - above + map[above];
+    });
+  }
+  // A lane of notes made at several rates (player.json rolls[].rates, and .rate, the one it opens on; Matt, 2026-12-17, on the Datta page: "give an option to
+  // adjust the note resolution ... I'd like to hear em with more notes", "note rate"). The lane's own lists are the rate it opens on; another rate's are worked
+  // out, the first time it is chosen, from its row of every tick (0: a silent tick; row r of the lane is r - 1 here, as the lists have it) at t0 + k / per_s.
+  function listsAtRate(r, perS) {
+    if (!r._base) r._base = { times_s: r.times_s, rows: r.rows, velocity: r.velocity, dur_ms: r.dur_ms };
+    if (perS === r.rate) return r._base;
+    const q = r.rates.find((x) => x.per_s === perS);
+    if (!q) throw new Error(`${r.label}: no rate of ${perS} notes a second`);
+    if (!q._lists) {
+      let n = 0;
+      for (const x of q.rows) if (x > 0) n++;
+      const times = new Float64Array(n), rows = new Uint8Array(n), tick = 1 / q.per_s;
+      for (let i = 0, k = 0; i < q.rows.length; i++) if (q.rows[i] > 0) { times[k] = q.t0 + i * tick; rows[k] = q.rows[i] - 1; k++; }
+      q._lists = { times_s: times, rows, velocity: new Uint8Array(n).fill(q.velocity), dur_ms: new Float64Array(n).fill(q.dur_ms) };
+    }
+    return q._lists;
+  }
+  // Puts each lane at the rate cfg.rollRate gives it: its lists swapped, what has been handed over moved on in the new list, the lane drawn from it.
+  function applyRollRates() {
+    rolls().forEach((r, l) => {
+      if (!r.rates || cfg.rollRate[l] === r._rateNow) return;
+      Object.assign(r, listsAtRate(r, cfg.rollRate[l] ?? r.rate));
+      r._rateNow = cfg.rollRate[l];
+      if (cur && cur.nextRoll) cur.nextRoll[l] = lowerBound(r.times_s, cur.pos);
+      if (typeof Traces !== "undefined" && Traces.setRoll) Traces.setRoll(r);
     });
   }
   // The Scale that lanes of rates open on, in the Key C: the one the session names (player.json "default_lane_scale": the
@@ -813,8 +850,8 @@ const VisondPlayer = (() => {
   function midiOf(a, b, speed, seconds) {
     const open = new Map(), notes = [];
     const give = passNotes(a, b, speed, {
-      noteOn: (ch, p, v, o) => open.set(ch * 128 + p, [o.time, ch, p, v]),
-      noteOff: (ch, p, o) => { const n = open.get(ch * 128 + p); open.delete(ch * 128 + p); if (n) notes.push([n[0], o.time, n[1], n[2], n[3]]); },
+      noteOn: (ch, p, v, o) => { const g = ch === SAMPLE_CHANNEL ? gmOfKey(p) : null; if (g !== null) { ch = DRUM_CHANNEL; p = g; } open.set(ch * 128 + p, [o.time, ch, p, v]); },
+      noteOff: (ch, p, o) => { const g = ch === SAMPLE_CHANNEL ? gmOfKey(p) : null; if (g !== null) { ch = DRUM_CHANNEL; p = g; } const n = open.get(ch * 128 + p); open.delete(ch * 128 + p); if (n) notes.push([n[0], o.time, n[1], n[2], n[3]]); },
     });
     for (let k = 0; ; k++) { give(k * CLIP_STEP); if (k * CLIP_STEP >= seconds) break; }
     const used = new Set(notes.map((n) => n[2])), channels = [];
@@ -822,7 +859,7 @@ const VisondPlayer = (() => {
     if (hasUnits()) for (let i = 0; i < nTracks(); i++) add(channelOf(i), trackName(i), cfg.prog[i], { 72: cfg.ring, ...volumeCc(cfg.vol) });
     if (hasUnits() && VISOND.sniff && !instOf(cfg.sniffProg)) add(sniffChannel(), "Sniffs", cfg.sniffProg, { 72: cfg.ring, ...volumeCc(cfg.sniffVol) });
     rolls().forEach((r, l) => add(rollChannel(l), r.label, cfg.rollProg[l], { 7: laneVolume(cfg, l, r), 10: r.pan_cc, 72: cfg.ring }));
-    if (VISOND.events) add(DRUM_CHANNEL, "Drums", 0, { 72: 64 });
+    if (VISOND.events) add(DRUM_CHANNEL, "Drums", 0, { 72: 64, ...(VISOND.drum_volume !== undefined ? { 7: VISOND.drum_volume } : {}) });
     notes.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
     const unfit = areas() ? fitMidiChannels(notes, channels) : 0;
     return { notes, channels, seconds, skipped: { notes: unfit + notes.filter((n) => !channels.some((c) => c.ch === n[2])).length,
@@ -1150,6 +1187,7 @@ const VisondPlayer = (() => {
     if (S) S.spikes.gain.setTargetAtTime(outGain(cfg), S.ctx.currentTime, 0.02);
     if (S && song) song.bus.gain.setTargetAtTime(cfg.songVol, S.ctx.currentTime, 0.02);
     map = pitchMap(cfg);
+    applyRollRates();
     rollPitch = rolls().map((r) => lanePitches(r, cfg));
     if (areas() && typeof showTracks === "function") showTracks(cfg.show, cfg.maxRate);
     showNow(); scheduleHash();
@@ -1261,15 +1299,17 @@ const VisondPlayer = (() => {
       const now = instOf(cfg.sniffProg);
       if (now && isOpeningKick(now.name)) cfg.sniffLow = KICK_C_LOW;
     }
-    for (const e of VISOND.events || []) { cfg[evOn(e)] = !e.silent; cfg[evNote(e)] = e.drum_note; }     // a silent lane is marks only
+    for (const e of VISOND.events || []) { cfg[evOn(e)] = !e.silent; cfg[evNote(e)] = openingDrum(e.drum_note); }     // a silent lane is marks only
     cfg.rollOn = rolls().map(() => true);
     cfg.rollProg = rolls().map((r) => r.program);
     cfg.rollVol = rolls().map((r) => r.volume_cc);       // each lane's MIDI volume (the sliders of a session with lane_volume start on these)
+    cfg.rollRate = rolls().map((r) => (r.rates ? r.rate : null));      // each lane's notes a second, for a lane that has rates
     if (scaled()) cfg.laneScale = openingLaneScale();    // lanes of rates play in a scale from the start
     cfg.ring = VISOND.ring ?? DEF.ring;                  // a session may open on another release
     if (Array.isArray(VISOND.speeds) && VISOND.speeds.length) SPEEDS = VISOND.speeds.map(([v, t]) => [+v, String(t)]);
     if (VISOND.default_speed > 0) cfg.speed = VISOND.default_speed;     // ... and on another speed
     readSettings(pendingHash);
+    applyRollRates();
     rollPitch = rolls().map((r) => lanePitches(r, cfg));
 
     const btn = document.getElementById("sonify");
@@ -1359,6 +1399,7 @@ const VisondPlayer = (() => {
         }
         const rw = row(r.label, ...els);
         if (VISOND.lane_volume) rw.firstChild.style.flex = "0 0 52px";       // (the lanes' names are short)
+        if (r.rates) row(`${r.label} a second`, select(r.rates.map((q) => [q.per_s, `${q.per_s}`]), "rollRate", l, (e) => +e.value));
       });
     }
     if (hasUnits()) {
@@ -1383,12 +1424,13 @@ const VisondPlayer = (() => {
       for (const e of VISOND.events) {
         if (e.silent) continue;
         const s = select(drums, evNote(e), undefined, (x) => +x.value);
-        if (samples().length) {     // the standard kit, then the drum samples, each under its own heading
+        if (samples().length) {     // the standard kit and the drum samples, each under its own heading, in the order drum_samples.menu.drums names (default: the kit first)
           const kit = document.createElement("optgroup"), own = document.createElement("optgroup");
           kit.label = "Standard kit"; own.label = VISOND.drum_samples.name;
           kit.append(...s.querySelectorAll("option"));
           samples().forEach((x, i) => { const o = document.createElement("option"); o.value = SAMPLE_BASE + i; o.textContent = x.name; own.appendChild(o); });
-          s.append(kit, own);
+          const by = { [kit.label]: kit, [own.label]: own };
+          s.append(...((VISOND.drum_samples.menu && VISOND.drum_samples.menu.drums) || [kit.label, own.label]).map((g) => by[g]).filter(Boolean));
         }
         row(e.label, box(evOn(e)), s);
       }
@@ -1396,12 +1438,16 @@ const VisondPlayer = (() => {
     if (VISOND.sniff) {
       head2("Sniffs");
       const s = select(instruments, "sniffProg", undefined, (e) => +e.value);
-      if (sampleInstruments().length) {    // the main file's instruments, then the samples', each under its own heading
-        const main = document.createElement("optgroup"), own = document.createElement("optgroup");
-        main.label = "General MIDI"; own.label = VISOND.drum_samples.name;
+      if (sampleInstruments().length) {    // the main file's instruments and each kit's samples, each under its own heading, in the order drum_samples.menu.instruments names (default: the main file first)
+        const main = document.createElement("optgroup"), groups = new Map([["General MIDI", main]]);
+        main.label = "General MIDI";
         main.append(...s.querySelectorAll("option"));
-        sampleInstruments().forEach((x, i) => { const o = document.createElement("option"); o.value = SAMPLE_BASE + i; o.textContent = x.name; own.appendChild(o); });
-        s.append(main, own);
+        sampleInstruments().forEach((x, i) => {
+          const g = x.group || VISOND.drum_samples.name;
+          if (!groups.has(g)) { const own = document.createElement("optgroup"); own.label = g; groups.set(g, own); }
+          const o = document.createElement("option"); o.value = SAMPLE_BASE + i; o.textContent = x.name; groups.get(g).appendChild(o);
+        });
+        s.append(...((VISOND.drum_samples.menu && VISOND.drum_samples.menu.instruments) || [...groups.keys()]).map((g) => groups.get(g)).filter(Boolean));
       }
       row("Instrument", box("sniffOn"), s);
       if (hasSniffs()) row("Sniff volume", range("sniffVol", 0, 1.5, 0.05));
@@ -1437,6 +1483,7 @@ const VisondPlayer = (() => {
     if (rolls().length) {
       p.set("vrollOn", cfg.rollOn.map((x) => +x).join("")); p.set("vrollProg", cfg.rollProg.join("."));
       if (VISOND.lane_volume) p.set("vrollVol", cfg.rollVol.join("."));
+      if (rolls().some((r) => r.rates)) p.set("vrollRate", cfg.rollRate.map((x) => x ?? 0).join("."));
       p.set("vlaneScale", cfg.laneScale); p.set("vlaneRoot", cfg.laneRoot);
     }
     for (const x of sources) if (x.toHash) x.toHash(p);
@@ -1479,6 +1526,9 @@ const VisondPlayer = (() => {
     if (rolls().length && p.has("vrollProg") && rpr.length === cfg.rollProg.length && rpr.every((x) => x >= 0 && x < 128)) cfg.rollProg = rpr;
     const rvl = (p.get("vrollVol") || "").split(".").map(Number);
     if (rolls().length && VISOND.lane_volume && p.has("vrollVol") && rvl.length === cfg.rollVol.length && rvl.every((x) => Number.isInteger(x) && x >= 0 && x <= 127)) cfg.rollVol = rvl;
+    const rrt = (p.get("vrollRate") || "").split(".").map(Number);       // each lane's notes a second (0: a lane with no rates)
+    if (rolls().length && p.has("vrollRate") && rrt.length === cfg.rollRate.length && rrt.every((x, l) => (rolls()[l].rates ? rolls()[l].rates.some((q) => q.per_s === x) : x === 0)))
+      cfg.rollRate = rrt.map((x) => x || null);
   }
 
   // ------------------------------------------------------------ self-test (?sonifytest=1)
@@ -1825,7 +1875,8 @@ const VisondPlayer = (() => {
         }
         const added = marks.filter((t) => !wasMarks.includes(t)), m = added[0];
         const inPass = (n) => notes.filter((x) => x.at >= aA + n * pass - 1e-9 && x.at < aA + (n + 1) * pass - 1e-9).length;
-        const markNotes = notes.filter((x) => x.ch === DRUM_CHANNEL && x.pitch === cfg[evNote(VISOND.events[ml])]);
+        const markSound = cfg[evNote(VISOND.events[ml])], markSample = sampleOf(markSound);      // (the Marks lane may open on a drum sample)
+        const markNotes = notes.filter((x) => (markSample ? x.ch === SAMPLE_CHANNEL && x.pitch === markSample.key : x.ch === DRUM_CHANNEL && x.pitch === markSound));
         const wantFirst = count(loop.a, loop.b) - 1, wantSecond = count(loop.a, loop.b);
         ok("page, loop: each pass hands over exactly the notes inside the loop, the picture holds still and the line stays inside",
            !moved && outside === 0 && inPass(0) === wantFirst && inPass(1) === wantSecond && (wantSecond > 1 || none),
@@ -2139,6 +2190,17 @@ const VisondPlayer = (() => {
          `peaks ${peakOf(kick).toExponential(1)} and ${peakOf(clap).toExponential(1)}`);
       ok("drums: the hand clap has more sign changes a second than the bass drum (noise against a thump)", cross(clap) > 3 * cross(kick),
          `${Math.round(cross(kick))} and ${Math.round(cross(clap))} a second`);
+      // player.json "drum_volume": the drum channel's MIDI volume; without it the synth's own 100. Volume changes loudness by 40 log10(v / v0) dB
+      const clapAt = async (dv) => {
+        const was = VISOND.drum_volume;
+        if (dv === null) delete VISOND.drum_volume; else VISOND.drum_volume = dv;
+        try { return peakOf((await render_(1.0, dry, [[DRUM_CHANNEL, 39, 0.3, 0.1]])).subarray(Math.round(0.3 * sr), Math.round(0.6 * sr))); }
+        finally { if (was === undefined) delete VISOND.drum_volume; else VISOND.drum_volume = was; }
+      };
+      const p0 = await clapAt(null), p64 = await clapAt(64), p127 = await clapAt(127), dBof = (a, b) => 20 * Math.log10(a / b);
+      ok("drums: player.json drum_volume sets the drum channel's level, 40 log10(value / 100) dB against the synth's own 100 (checked at 64 and 127)",
+         Math.abs(dBof(p64, p0) - 40 * Math.log10(64 / 100)) < 1 && Math.abs(dBof(p127, p0) - 40 * Math.log10(127 / 100)) < 1 && p0 > 1e-3,
+         `${dBof(p64, p0).toFixed(2)} dB (expected ${(40 * Math.log10(0.64)).toFixed(2)}) and ${dBof(p127, p0).toFixed(2)} dB (expected ${(40 * Math.log10(1.27)).toFixed(2)})`);
     } catch (err) {
       ok("drums: render", false, err.message);
     }
@@ -2160,9 +2222,15 @@ const VisondPlayer = (() => {
       return smpl;
     };
     const sampleStarts = (list) => list.map((_, i) => list.slice(0, i).reduce((s, x) => s + x.n + 46, 0));
+    // the samples in the file's order (player.json drum_samples.order names them, a file of two kits; without it: the keyed sounds, or a kit of
+    // instruments alone, its instruments), each with its rate and length
+    const fileOrder = () => {
+      const d = VISOND.drum_samples, by = new Map([...(d.instruments || []), ...(d.sounds || [])].map((x) => [x.name, x]));
+      return d.order ? d.order.map((nm) => by.get(nm)) : (d.sounds.length ? d.sounds : sampleInstruments());
+    };
     if (samples().length) try {
       const list = samples(), rate = list[0].rate, gapS = 0.3, winS = 0.08;
-      const smpl = smplOf(await loadDrumSamples()), starts = sampleStarts(list);
+      const smpl = smplOf(await loadDrumSamples()), startOf = new Map(fileOrder().map((x, i) => [x.name, sampleStarts(fileOrder())[i]])), starts = list.map((s) => startOf.get(s.name));
       const oc = new OfflineAudioContext(2, Math.round((0.4 + gapS * list.length) * rate), rate);
       const synth = await buildSynth(oc);
       synth.connect(oc.destination);
@@ -2196,21 +2264,38 @@ const VisondPlayer = (() => {
     // last quarter as loud, against the whole, as the sample's), and nothing after
     if (sampleInstruments().length && VISOND.sniff) try {
       // (a kit with nothing on a key, player.json drum_samples.sounds empty, lists its samples as the instruments, with rate and n, in file order)
-      const all = VISOND.drum_samples.sounds.length ? VISOND.drum_samples.sounds : sampleInstruments(), smpl = smplOf(await loadDrumSamples()), starts = sampleStarts(all), res = [];
-      for (const [j, inst] of sampleInstruments().entries()) {
-        const k = all.findIndex((s) => s.name === inst.name), s = all[k], rate = s.rate, notes = [36, 48, 60];
-        const held = notes.map((p) => heldFor(inst, p)), at = [];
-        let end = 0.2;
-        for (const h of held) { at.push(end); end += h + 0.2; }
+      const all = fileOrder(), smpl = smplOf(await loadDrumSamples()), starts = sampleStarts(all), res = [];
+      // Many instruments share a synth: each on a channel of its own (every channel but a drum channel is free in this test: no other note
+      // is played), one after another in one render. (A synth of its own for each of 210 instruments is 210 copies of both instrument files and
+      // 210 Vorbis decoders: the browser runs out of memory for them before the end.)
+      const insts = sampleInstruments(), nCh = Math.max(16, lastChannelUsed() + 1);
+      const pool = Array.from({ length: nCh }, (_, c) => c).filter((c) => c % 16 !== DRUM_CHANNEL);
+      const rms = (y, from, to) => { let e = 0; for (let i = from; i < to; i++) e += y[i] * y[i]; return Math.sqrt(e / Math.max(1, to - from)); };
+      for (let c0 = 0; c0 < insts.length;) {
+        const plan = [], notes = [36, 48, 60];
+        let end = 0.2, rate = null;
+        for (; c0 < insts.length && plan.length < pool.length; c0++) {
+          const inst = insts[c0], k = all.findIndex((s) => s.name === inst.name), s = all[k];
+          if (rate !== null && s.rate !== rate) break;          // (one render has one rate)
+          rate = s.rate;
+          const held = notes.map((p) => heldFor(inst, p)), at = [];
+          for (const h of held) { at.push(end); end += h + 0.2; }
+          plan.push({ inst, k, s, held, at, ch: pool[plan.length], j: c0 });
+        }
         const oc = new OfflineAudioContext(1, Math.ceil(end * rate), rate), synth = await buildSynth(oc);
         synth.connect(oc.destination);
-        applySettings(synth, { ...cfg, reverb: false, retrig: false, cap: 350, noRolls: true, sniffProg: SAMPLE_BASE + j });
-        notes.forEach((p, q) => note(synth, sniffChannel(), p, 127, at[q], held[q]));
+        applySettings(synth, { ...cfg, reverb: false, retrig: false, cap: 350, noRolls: true, sniffProg: SAMPLE_BASE + plan[0].j });
+        for (const q of plan) {       // the instrument on its channel as the sniffs' channel has it (applySettings above), then its notes
+          synth.controllerChange(q.ch, 0, q.inst.bank ?? VISOND.drum_samples.bank);
+          synth.programChange(q.ch, q.inst.program);
+          synth.controllerChange(q.ch, 72, cfg.ring);
+          if (hasSniffs()) synth.controllerChange(q.ch, 11, expression(cfg.sniffVol, cfg));
+          notes.forEach((p, i) => note(synth, q.ch, p, 127, q.at[i], q.held[i]));
+        }
         await synth.getSnapshot();
         const x = (await oc.startRendering()).getChannelData(0);
-        const rms = (y, from, to) => { let e = 0; for (let i = from; i < to; i++) e += y[i] * y[i]; return Math.sqrt(e / Math.max(1, to - from)); };
-        try { synth.destroy(); } catch (e) { /* (a kit of 94 instruments builds 94 synths, each with its own copy of both instrument files: free each) */ }
-        notes.forEach((p, q) => {
+        try { synth.destroy(); } catch (e) { /* (free the synth's copies of both instrument files) */ }
+        for (const { inst, k, s, held, at } of plan) notes.forEach((p, q) => {
           const sp = Math.pow(2, (p - inst.pitch) / 12), m = Math.floor((s.n - 1) / sp), ref = new Float64Array(m);
           for (let i = 0; i < m; i++) { const u = i * sp, i0 = Math.floor(u), f = u - i0; ref[i] = smpl[starts[k] + i0] * (1 - f) + smpl[starts[k] + i0 + 1] * f; }
           const t0 = Math.round(at[q] * rate);
@@ -2237,6 +2322,48 @@ const VisondPlayer = (() => {
          res.length > 0 && res.every((q) => q.r >= 0.99 && q.tail > 0.8 && q.tail < 1.25 && q.after < 1e-4), JSON.stringify(res));
     } catch (err) {
       ok("sample instruments: render", false, err.message);
+    }
+    // a lane of notes at several rates (player.json rolls[].rates; Matt, 2026-12-17: "note rate"): the rate the lane opens on is its own lists; each rate's lists are the
+    // notes of its ticks, in order, and are what the lane draws and what is handed over to the instrument; the address keeps the rate
+    if (rolls().some((r) => r.rates)) try {
+      const l = rolls().findIndex((r) => r.rates), r = rolls()[l], wasRate = cfg.rollRate[l], wasOn = cfg.rollOn.slice(), res = [];
+      cfg.rollOn = cfg.rollOn.map((x, i) => i === l);                  // (this lane alone)
+      const base = listsAtRate(r, r.rate), open = r.rates.find((q) => q.per_s === r.rate), status = [];
+      let kOpen = 0, worstOpen = 0, rowsOpen = true;                    // the entry for the opening rate against the lane's own lists
+      open.rows.forEach((x, i) => { if (x > 0) { worstOpen = Math.max(worstOpen, Math.abs(open.t0 + i * (1 / open.per_s) - base.times_s[kOpen])); rowsOpen = rowsOpen && base.rows[kOpen] === x - 1; kOpen++; } });
+      const a0 = Math.round(base.times_s[base.times_s.length >> 1] * 1000) / 1000 + 0.00137, b0 = a0 + 1.00029;
+      for (const q of r.rates) {
+        cfg.rollRate[l] = q.per_s; changed();
+        const tr = Traces.debug.list.find((t) => t.roll && t.key === r.key);
+        let sounding = 0, want = 0;
+        q.rows.forEach((x, i) => { if (x > 0) { sounding++; const t = q.t0 + i * (1 / q.per_s); if (t >= a0 && t < b0) want++; } });
+        const got = new Map(), give = passNotes(a0, b0, 1, { noteOn: (ch) => got.set(ch, (got.get(ch) || 0) + 1), noteOff: () => {} });
+        for (let t = 0; t <= b0 - a0 + CLIP_STEP; t += CLIP_STEP) give(t);
+        let ordered = true, top = 0;
+        for (let i = 1; i < r.times_s.length; i++) if (!(r.times_s[i] > r.times_s[i - 1])) ordered = false;
+        for (let i = 0; i < r.rows.length; i++) top = Math.max(top, r.rows[i]);
+        updateStatus();           // (the pulses the status line counts in the window are the lane's lists)
+        const inView = rolls().reduce((s, x) => s + lowerBound(x.times_s, state.t1) - lowerBound(x.times_s, state.t0), 0);
+        status.push(document.getElementById("status").textContent.includes(`${inView.toLocaleString("en-US")} ${r.noun || "pulse"}s in window`));
+        res.push({ rate: q.per_s, notes: r.times_s.length, sounding, lane: tr && tr.n, laneSame: !!tr && tr.t === r.times_s && tr.bins === r.rows, want, handed: got.get(rollChannel(l)) || 0,
+                   ordered, top, durMs: r.dur_ms[0], pitchedRows: rollPitch[l].every((p) => p >= 0) });
+      }
+      ok(`lane rates: the ${r.label} lane's ${r.rates.length} rates (${r.rates.map((q) => q.per_s).join(", ")} notes a second): the one it opens on is its own notes (within 1 microsecond), and at each rate the lane draws the lists, they are in order with rows inside the lane, and the notes handed over for a second are those of its ticks`,
+         worstOpen < 2e-6 && rowsOpen && kOpen === base.times_s.length && res.every((x) => x.notes === x.sounding && x.lane === x.notes && x.laneSame && x.ordered && x.top < r.n_rows && x.handed === x.want && x.pitchedRows) && status.every(Boolean),
+         JSON.stringify({ worstOpen, rowsOpen, status, res }));
+      const last = r.rates[r.rates.length - 1].per_s, p = new URLSearchParams();
+      cfg.rollRate[l] = last; changed(); toHash(p);
+      const kept = p.get("vrollRate");
+      cfg.rollRate[l] = r.rate; changed();
+      readSettings(p); applyRollRates();
+      const back = cfg.rollRate[l] === last && r.times_s.length === listsAtRate(r, last).times_s.length;
+      const bad = new URLSearchParams(p); bad.set("vrollRate", "7.77");
+      cfg.rollRate[l] = r.rate; changed(); readSettings(bad); applyRollRates();
+      ok("lane rates: the address keeps the rate (vrollRate) and reads it back; a rate the lane does not have is left out", kept === cfg.rollRate.map((x, i) => (i === l ? last : x ?? 0)).join(".") && back && cfg.rollRate[l] === r.rate, `${kept}, back ${back}`);
+      cfg.rollRate[l] = wasRate; cfg.rollOn = wasOn; changed();
+      ok("lane rates: back on the rate it opens on, the lane has its own lists again", r.times_s === base.times_s && r.rows === base.rows && cfg.rollRate[l] === r.rate);
+    } catch (err) {
+      ok("lane rates", false, err.stack || err.message);
     }
     // a saved clip's sound (visond_clip.js): its notes against a list made here from the data, then rendered
     {
@@ -2582,12 +2709,17 @@ const VisondPlayer = (() => {
         const heard = async (prog) => { cfg.sniffProg = prog; const r = await renderSound(mid, mid + 2, 1, 2); return r.channels[0]; };
         const rmsOf = (x) => Math.sqrt(x.reduce((q, v) => q + v * v, 0) / x.length);
         const tom = await heard(117), kicks = [];
-        for (let i = 0; i < sampleInstruments().length; i++) {
+        // (each is a synth of its own with its own copy of both instrument files and Vorbis decoder: past about 60 of them the browser is out of memory;
+        // the first, the middle and the last of each kit's instruments are heard here, and every instrument is checked by the sample-instruments test above)
+        const groups = new Map();
+        sampleInstruments().forEach((q, i) => { const g = q.group || ""; groups.set(g, [...(groups.get(g) || []), i]); });
+        const some = [...groups.values()].flatMap((ix) => [...new Set([ix[0], ix[ix.length >> 1], ix[ix.length - 1]])]);
+        for (const i of some) {
           const x = await heard(SAMPLE_BASE + i);
           let diff = 0; for (let k = 0; k < x.length; k++) diff += Math.abs(x[k] - tom[k]);
           kicks.push({ name: sampleInstruments()[i].name, rms: +rmsOf(x).toFixed(4), differsFromTom: diff > 1 });
         }
-        ok(`sniffs on each ${VISOND.drum_samples.name} instrument are heard, on channel ${sniffChannel()}`,
+        ok(`sniffs on the first, middle and last instrument of each kit (${some.length} of ${sampleInstruments().length}) are heard, on channel ${sniffChannel()}`,
            sniffChannel() > 15 && kicks.every((k) => k.rms > 0.005 && k.differsFromTom), { kicks, tom: +rmsOf(tom).toFixed(4) });
         restore();
       }

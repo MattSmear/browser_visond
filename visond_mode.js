@@ -13,6 +13,12 @@ const THEMES = {
   light: { ink: "#16191d", ink2: "#3f4650", ink3: "#7a828b", pop: "#c9d2da", strong: "#000000",
            hoverLine: "rgba(0,0,0,0.35)", head: "rgba(0,0,0,0.85)",
            burst: "#b000a0", tonic: "#00802a", chip: "#c4cad1", loop: "#1f6fd0" },
+  // a ViSoND page switched to a black background (VisondMode.blackSwitch): paper and frame replace a lane's own white
+  // and its edge, veil the white behind a lane's name in a narrow window
+  black: { ink: "#e6e9ed", ink2: "#b8c0c8", ink3: "#8a939c", pop: "#2f3842", strong: "#ffffff",
+           hoverLine: "rgba(255,255,255,0.45)", head: "rgba(255,255,255,0.9)",
+           burst: "#e05ad0", tonic: "#5ad05a", chip: "#3a424b", loop: "#4ea8ff",
+           paper: "#000000", frame: "#3a424b", veil: "rgba(0,0,0,0.78)" },
 };
 let THEME = THEMES.dark;
 
@@ -95,12 +101,34 @@ const VisondMode = {
     more.addEventListener("click", () => { more.blur(); document.body.classList.toggle("vopen"); });
     document.getElementById("reset").before(more);
     if (VISOND.raster === false) VisondMode.applyLanesOnly();
+    if (VISOND.black_switch) VisondMode.blackSwitch();
     // The menu bar wraps (see index.html): whenever its height changes, the plot area starts under it.
     const bar = document.getElementById("bar");
     new ResizeObserver(() => {
       document.documentElement.style.setProperty("--barh", bar.offsetHeight + "px");
       computeLayout(); requestRender();
     }).observe(bar);
+  },
+
+  // "Black background" in the menu bar, for a session whose player.json says "black_switch": true (Matt, 2026-12-14:
+  // "a toggle that can change the gnathonemus page between black and white background"). The page opens white unless
+  // the address says vblack=1; a saved video has the background that is on screen.
+  // Whether the page opens on black: what the address says (vblack=1 black, vblack=0 white), else what the session says
+  // (player.json "black_default", Matt, 2026-12-16: "make the page default to the black background"), else white.
+  initialBlack(params, json) {
+    const v = params.get("vblack");
+    return v === null ? !!json.black_default : v === "1";
+  },
+  blackSwitch() {
+    const label = document.createElement("label"), box = document.createElement("input");
+    box.type = "checkbox"; box.id = "vblack"; box.style.margin = "0";
+    label.title = "Show the page, and the videos saved from it, on black instead of white";
+    label.append(box, document.createTextNode("Black background"));
+    document.getElementById("helpBtn").before(label);
+    const set = (on) => { box.checked = on; document.body.classList.toggle("vblack", on); THEME = on ? THEMES.black : THEMES.light; };
+    set(VisondMode.initialBlack(new URLSearchParams(location.hash.slice(1)), VISOND));
+    box.addEventListener("change", () => { box.blur(); set(box.checked); requestRender(); });
+    Sonify.addSource({ reset() {}, schedule() {}, end() {}, toHash: (p) => p.set("vblack", box.checked ? 1 : 0) });
   },
 
   // The help of a session of lanes whose rows are named pitches (behavior marked by hand in Ableton Live,
@@ -295,28 +323,37 @@ const VisondMode = {
     document.getElementById("sonify").before(label);
     // the windows in another order (Matt, 2026-12-14: "make an option to sort the sniffs by instantaneous rate, high to
     // low"): each order is a session of its own (data/bouts_<name>/), so the page loads again
-    if (!VISOND.cuts || !VISOND.window_sorts) return;
-    const l2 = document.createElement("label"), by = document.createElement("select");
-    by.id = "vsort";
-    for (const [v, t] of VISOND.window_sorts) {
-      const o = document.createElement("option"); o.value = v; o.textContent = t; by.appendChild(o);
+    if (!VISOND.cuts) return;
+    if (VISOND.window_sorts) {
+      const l2 = document.createElement("label"), by = document.createElement("select");
+      by.id = "vsort";
+      for (const [v, t] of VISOND.window_sorts) {
+        const o = document.createElement("option"); o.value = v; o.textContent = t; by.appendChild(o);
+      }
+      by.value = BOUTS;
+      by.addEventListener("change", () => {
+        const q = new URLSearchParams(location.search), p = new URLSearchParams(location.hash.slice(1));
+        q.set("bouts", by.value); p.delete("t0"); p.delete("t1");
+        location.href = `${location.pathname}?${q}#${p}`;
+      });
+      l2.append("Sort sniffs ", by);
+      document.getElementById("sonify").before(l2);
     }
-    by.value = BOUTS;
-    by.addEventListener("change", () => {
-      const q = new URLSearchParams(location.search), p = new URLSearchParams(location.hash.slice(1));
-      q.set("bouts", by.value); p.delete("t0"); p.delete("t1");
-      location.href = `${location.pathname}?${q}#${p}`;
-    });
-    l2.append("Sort sniffs ", by);
-    document.getElementById("sonify").before(l2);
     // windows in groups (Matt, 2026-12-14: "keep head fixed and freely moving separated when sorted this way"): a button
-    // for each goes to its first windows
-    for (const [name, first] of VISOND.window_blocks || []) {
+    // for each goes to its first windows; more than 8 groups (the Datta page's 58 syllables, 2026-12-17) are a menu, not buttons
+    const blocks = VISOND.window_blocks || [], goTo = (first) => { state.t0 = VISOND.cuts[first][0]; state.t1 = VISOND.view_s > 0 ? state.t0 + VISOND.view_s : state.t0 + 10; clampView(); requestRender(); };
+    if (blocks.length > 8) {
+      const l3 = document.createElement("label"), go = document.createElement("select");
+      go.id = "vgoto"; go.title = `Go to the first ${cutNoun()} of a group`;
+      const none = document.createElement("option"); none.value = ""; none.textContent = "..."; go.appendChild(none);
+      blocks.forEach(([name], i) => { const o = document.createElement("option"); o.value = String(i); o.textContent = name; go.appendChild(o); });
+      go.addEventListener("change", () => { if (go.value !== "") goTo(blocks[+go.value][1]); go.blur(); go.value = ""; });
+      l3.append("Go to ", go);
+      document.getElementById("sonify").before(l3);
+    } else for (const [name, first] of blocks) {
       const b = document.createElement("button");
       b.className = "vblock"; b.textContent = name; b.title = `Go to the start of the ${name.toLowerCase()} ${cutNoun()}s`;
-      b.addEventListener("click", () => {
-        b.blur(); state.t0 = VISOND.cuts[first][0]; state.t1 = state.t0 + (VISOND.view_s || 10); clampView(); requestRender();
-      });
+      b.addEventListener("click", () => { b.blur(); goTo(first); });
       document.getElementById("sonify").before(b);
     }
   },
@@ -341,7 +378,34 @@ const VisondMode = {
     stage.addEventListener("mouseleave", () => { box.style.display = "none"; });
   },
 
+  // The help of a session of lanes whose words the builder wrote (player.json "about": "help_paragraphs", a list of
+  // [bold words, text] pairs, shown between the controls and the paragraphs on Play and Scale; the Datta lab session,
+  // ViSoND/tools/make_datta_page.py): the lanes are as that builder says, the controls are the same as on every page.
+  helpCustom() {
+    const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const paras = (VISOND.about.help_paragraphs || []).map(([b, t]) => `<b>${esc(b)}</b> ${esc(t)}`).join("<br><br>");
+    const open = Object.hasOwn(VISOND.scale_maps || {}, VISOND.default_lane_scale) ? VISOND.default_lane_scale : "Chromatic (12-tone)";
+    return `
+  <b>Zoom time:</b> mouse wheel. On a trackpad: two-finger vertical scroll, or pinch.<br>
+  <b>Pan:</b> drag. Arrow keys also pan; so does a sideways two-finger swipe.<br>
+  <b>Box zoom:</b> Ctrl + drag, ⌘ + drag on a Mac, or right-drag.<br>
+  <b>Keys:</b> R whole session, + / − zoom time, S or space play and stop, M mark.<br><br>
+  ${VisondMode.helpLoop()}<br><br>
+  ${paras}<br><br>
+  <b>Play:</b> the picture scrolls under a line and each mark crossing it plays its note, with its own loudness and length.
+  <b>Speed</b>, next to Play, is how fast it goes compared with real time. In <b>Sound settings</b> each sounding lane can
+  be switched off, given another instrument${VISOND.lane_volume ? ` or turned up or down with its own small slider` : ""}.<br><br>
+  <b>Scale</b> and <b>Key</b> (in <b>Sound settings</b>) open on ${esc(open)} in C: each lane's rows are shifted up by its own
+  number of semitones, then each note moves to a note of the scale and key inside its own octave, the way Ableton Live's Scale
+  effect does it, so with a scale of fewer than twelve notes neighboring rows often play the same note. The picture does not change.<br><br>
+  <b>Video:</b> above the lanes. It shows the frame at the time under the pointer, otherwise at the middle of the view;
+  while playing it follows the playhead. Drag the bar under it to change its height (double-click: back).<br>
+  Right-click a lane to hide it; its room goes to the video, until the video fills the window's width.<br>
+  The view and the sound settings are saved in the address, so they can be bookmarked.`;
+  },
+
   help() {
+    if (VISOND.raster === false && VISOND.about && VISOND.about.help_paragraphs) return VisondMode.helpCustom();
     if (VISOND.raster === false && VISOND.image_lanes) return VisondMode.helpImages();
     if (VISOND.raster === false) return VISOND.rolls && VISOND.rolls[0].row_names ? VisondMode.helpMarked() : VisondMode.helpLanes();
     const sn = VISOND.sniff, breathing = VISOND.breathing !== false, audio = VISOND.audio, sp = VISOND.spectrogram;
@@ -368,7 +432,7 @@ const VisondMode = {
   there are more notes than the synth can hold. Hiding an area does not silence it.` : `${VISOND.pitch_by === "order" ? "Units next to each other in the order of the picture share a note" : "Units that fire alike share a note"}; <b>Notes</b> (in <b>Sound settings</b>) sets how
   many notes the units are shared among${VISOND.cuts ? "; in this view the units' order can come from its windows alone while their notes come from the whole recording, so a unit higher up can be lower in pitch" : VISOND.pitch_order === "none" ? "; units are put on the picture in the order of their numbers, not by how alike they fire, so a unit higher up can be lower in pitch" : ", and a unit higher on the picture is never lower in pitch" + (VISOND.pitch_order === "track" ? " (within its track: each track runs through the notes from its own bottom unit)" : "")}.`}
   Each track has its own instrument.${sn ? " Each inhalation plays one note, higher for faster sniffing: each step of sniffing rate is the next note of the units' <b>Scale</b> and <b>Key</b>, from the sniffs' own <b>Lowest note</b> up (<b>Sniffs</b> in <b>Sound settings</b>)." : ""}${evs.length ? " " +
-    evs.map((e) => e.silent ? `Each ${e.noun} is marked on its lane (${e.label}), with no sound.<br>` : `Each ${e.noun} plays one drum note (${e.label}: note ${e.drum_note} of the standard drum kit; <b>Drums</b> in <b>Sound settings</b> switches it off or changes it).`).join(" ") : ""}${evs.length && VISOND.drum_samples ? ` The <b>Drums</b> menus also offer the drum samples <b>${VISOND.drum_samples.name}</b>: a sample plays once, to its own end, at its own pitch.` : ""}${sn && VISOND.drum_samples && (VISOND.drum_samples.instruments || []).length ? ` The sniffs' <b>Instrument</b> menu also offers ${VISOND.drum_samples.instruments.map((q) => `<b>${q.name}</b>`).join(", ")}: each sniff plays the sample at its note's pitch (faster for a higher note), once, to its end.` : ""}
+    evs.map((e) => e.silent ? `Each ${e.noun} is marked on its lane (${e.label}), with no sound.<br>` : `Each ${e.noun} plays one drum sound (${e.label}: note ${e.drum_note} of the standard drum kit${VISOND.drum_samples && (VISOND.drum_samples.sounds || []).some((s) => (s.gm || []).includes(e.drum_note)) ? `, played by the sample <b>${VISOND.drum_samples.sounds.find((s) => (s.gm || []).includes(e.drum_note)).name}</b>, which stands for it` : ""}; <b>Drums</b> in <b>Sound settings</b> switches it off or changes it).`).join(" ") : ""}${evs.length && VISOND.drum_samples ? ` The <b>Drums</b> menus also offer the drum samples <b>${VISOND.drum_samples.name}</b>: a sample plays once, to its own end, at its own pitch.` : ""}${sn && VISOND.drum_samples && (VISOND.drum_samples.instruments || []).length ? ` The sniffs' <b>Instrument</b> menu also offers the ${VISOND.drum_samples.instruments.length} samples of ${[...new Set(VISOND.drum_samples.instruments.map((q) => q.group || VISOND.drum_samples.name))].map((g) => `<b>${g}</b>`).join(" and ")}: each sniff plays the sample at its note's pitch (faster for a higher note), once, to its end.` : ""}
   All spikes sound, whichever the picture shows.${audio ? ` In <b>Sound settings</b>, <b>Song</b> (off when the page opens) plays
   the recording's own sound along with the picture, at the Speed you chose, as a tape does: slower is also lower in pitch.
   <b>Spike notes</b> switches the notes of the spikes off, so that the song plays alone. The song and the spikes each have a volume.` : ""}<br><br>
