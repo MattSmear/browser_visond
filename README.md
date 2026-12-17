@@ -18,8 +18,9 @@ from its own 5th percentile firing rate (lightest) to its 95th (darkest).
 - **Speed** sets how fast the picture scrolls and the notes play, compared with real time.
 - **Sound settings** changes volume, scale, key, how many notes the units share, the lowest
   note, an instrument for each track and for the sniffs, and how long the notes ring.
-- **Sound settings**, Sniffs, Instrument: the General MIDI instruments, then the 94 808s of the Free 808 Producer Kit (a
-  sniff plays one at its note's pitch, to its end). A MIDI file leaves them out.
+- The sniffs open on the 808 `808_Classic_C2` from the lowest note C0 (**Sound settings**, Sniffs, Instrument: the General MIDI
+  instruments, then the 94 808s of the Free 808 Producer Kit; a sniff plays one at its note's pitch, to its end). A MIDI
+  file leaves them out.
 
 ## The recording
 
